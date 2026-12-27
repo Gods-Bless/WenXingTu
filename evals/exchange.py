@@ -14,10 +14,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "target" / "debug" / ("wenxingtu.exe" if os.name == "nt" else "wenxingtu")
+# Match GitHub runner.os so image labels and CPU choices can change independently.
 PLATFORMS = {
-    "linux": ("ubuntu-latest", "演练小林"),
-    "darwin": ("macos-latest", "演练小安"),
-    "win32": ("windows-latest", "演练小舟"),
+    "linux": ("Linux", "演练小林"),
+    "darwin": ("macOS", "演练小安"),
+    "win32": ("Windows", "演练小舟"),
 }
 HERE = PLATFORMS[sys.platform][0]
 NAMES = dict(PLATFORMS.values())
