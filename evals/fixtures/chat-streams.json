@@ -1,0 +1,32 @@
+{
+  "success": [
+    {"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}],"usage":null},
+    {"choices":[{"index":0,"delta":{"reasoning_content":"非正文片段"},"finish_reason":null}]},
+    {"choices":[{"index":0,"delta":{"content":"挡住月光的地方，"},"finish_reason":null}]},
+    {"choices":[{"index":0,"delta":{"content":"地面会暗一些。"},"finish_reason":null}]},
+    {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]},
+    {"choices":[],"usage":{"prompt_tokens":72,"completion_tokens":14,"total_tokens":86}},
+    "[DONE]"
+  ],
+  "refused": [
+    {"choices":[{"index":0,"delta":{"refusal":"无法回答"},"finish_reason":null}]},
+    {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]},
+    "[DONE]"
+  ],
+  "filtered": [
+    {"choices":[{"index":0,"delta":{"content":"不能展示前缀"},"finish_reason":null}]},
+    {"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]},
+    "[DONE]"
+  ],
+  "truncated": [
+    {"choices":[{"index":0,"delta":{"content":"挡住月光的"},"finish_reason":"length"}]},
+    "[DONE]"
+  ],
+  "interrupted": [
+    {"choices":[{"index":0,"delta":{"content":"这看起来像一个完整的回答。"},"finish_reason":"stop"}]}
+  ],
+  "no_finish": [
+    {"choices":[{"index":0,"delta":{"content":"还没有结束"},"finish_reason":null}]},
+    "[DONE]"
+  ]
+}

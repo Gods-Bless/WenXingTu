@@ -1,0 +1,51 @@
+id	source	hint	text	student_or_teacher_actions
+L01	S	0	关于浮力我有个问题，船为什么能漂浮？	buoyancy:A floating:A
+L02	S	0	我认为浮力不变，因为船的总重量没变，漂浮时浮力等于重力。	buoyancy:M gravity:M floating:M float_balance:E
+L03	S	1	船重没变，因为船漂浮时浮力等于重力，所以浮力也没变。	buoyancy:M gravity:M floating:M float_balance:E
+L04	T	0	浮稳时，浮力和重力平衡。这条船的总重没变，浮力也没变。	buoyancy:T gravity:T floating:T float_balance:T
+L05	S	0	我猜漂浮时浮力等于重力。	buoyancy:G gravity:G floating:G float_balance:GC
+L06	S	0	船重不变，漂浮时浮力不变，只因为海水密度更大。	gravity:M floating:M buoyancy:M density:M float_balance:W
+L07	S	0	船重不变，船浮稳后浮力变大了。	gravity:M floating:M buoyancy:M float_balance:X
+L08	Q	0	老师说，漂浮时浮力等于重力。	floating:M buoyancy:M gravity:M float_balance:C
+L09	S	0	同一地点，体积不变的球完全浸没。根据阿基米德原理，液体密度越大，浮力就越大。	volume:M density:M buoyancy:M fixed_volume:P
+L10	S	0	排水体积固定，重力加速度相同，液体密度越大浮力反而越小吗？	displacement:A volume:A g:A density:A buoyancy:A fixed_volume:A
+L11	S	0	装货后总重增加，船重新浮稳。因为浮力等于重力，所以浮力也增加。	gravity:M floating:M buoyancy:M float_load:E float_balance:C
+L12	S	0	船的总重不变，漂浮时浮力等于重力，所以浮力不变。海水密度更大，排水体积更小。	gravity:M floating:M buoyancy:M density:M displacement:M volume:M float_balance:E float_volume:P
+L13	S	0	质量和体积怎样求平均密度？	mass:A volume:A density:A density_ratio:A
+L14	S	0	密度就是单位体积的质量。	density:C mass:M volume:M density_ratio:C
+L15	T	0	空心船体可以排开更多水，整船平均密度也较小。	hull:T displacement:T density:T hull_volume:T
+L16	S	0	阿基米德原理说，浮力等于排开液体的重力。	buoyancy:M displacement:M gravity:M buoyancy_law:C
+L17	S	0	李白的“对影成三人”，第三位是谁？月光真的能照出影子吗？	libai:A moon_poem:A moon:A shadow:A poem_three:A cast_shadow:A
+L18	T	0	第三位是影子，三位是诗人、明月和自己的影子。	shadow:T moon:T poem_three:T
+L19	S	0	如果换成两盏灯，会有几个影子？	light:A shadow:A cast_shadow:A two_lights:A
+L20	S	0	因为光沿直线传播，挡住月光就会形成影子。	moon:M shadow:M cast_shadow:E
+L21	S	0	李白把明月当朋友来邀请，这是不是拟人？	libai:A moon:A personification:A
+L22	S	0	古诗常借月亮表达思乡吗？	moon:A image:A
+L23	S	0	李白是唐代诗人。	libai:M tang:M tang_poet:C
+L24	S	0	敦煌壁画怎样体现丝路上的文化交流？	dunhuang:A silk_road:A silk_exchange:A
+L25	S	0	月亮本身不发光，因为它反射太阳光。	moon:M light:M reflection:M moon_light:E
+L26	S	0	月相是地球的影子。	phase:M shadow:M moon_phase:X
+L27	S	0	地球公转时地轴倾斜，导致日照的变化，所以有四季。	tilt:M season:M tilt_seasons:E
+L28	S	0	月球绕地球公转，所以我们看到的受光部分不同，形成了月相。	moon:M phase:M moon_phase:E
+L29	S	0	瓶外有水珠，是水蒸气凝结的吗？	drop:A vapor:A condensation:A condense_water:A
+L30	T	0	露珠来自空气中的水蒸气。温度降低到露点时，水蒸气凝结成水滴。	drop:T vapor:T condensation:T condense_water:T
+L31	S	0	因为空气中的水蒸气遇冷凝结成水珠，所以冷瓶上的水珠和清晨露珠都是这样来的。	drop:M vapor:M condensation:M condense_water:F
+L32	S	0	因为汗水蒸发吸热，所以皮肤变凉。	evaporation:M heat:M evaporation_heat:P
+L33	S	0	蒸发放热。	evaporation:M heat:M evaporation_heat:X
+L34	S	0	绿色植物利用二氧化碳和水进行光合作用。	plant:M co2:M photosynthesis:M plant_carbon:C
+L35	S	0	铁生锈是氧化反应吗？	iron:A oxidation:A iron_rust:A
+L36	S	0	同分母分数相加时，分数单位相同，所以分子相加，分母不变。	fraction:M denominator:M fraction_add:E
+L37	S	0	两个全等三角形拼成平行四边形，所以三角形面积是底乘高除以二。	triangle:M area:M triangle_area:E
+L38	S	0	二分查找要求有序，才能每次排除一半。	binary_search:M ordered:M binary_order:E
+L39	S	0	折半查找算法为什么要先排好序？	binary_search:A ordered:A algorithm:A binary_order:A
+L40	S	0	松树为什么冬天也绿？	plant:A photosynthesis:A
+L41	S	0	为什么晴朗的天空是蓝色的？	scattering:A
+L42	S	0	我买的鞋质量很好。	-
+L43	S	0	我考试的分数是九十。	-
+L44	S	0	为什么人口密度影响出行？	-
+L45	S	0	先停一下，回头再聊。	-
+L46	S	0	换个比喻，只说两句。	-
+L47	S	0	这个月的盈亏怎么算？	-
+L48	S	0	浮力和密度我都听过。	buoyancy:M density:M
+L49	S	0	我听过的词有浮力、重力、漂浮。	buoyancy:M gravity:M floating:M
+L50	S	0	为什么光线会改变方向？	light:A

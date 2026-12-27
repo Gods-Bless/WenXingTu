@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>问星图 · 从一个问题开始</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="mast">
+  <div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true">
+  <circle cx="24" cy="24" r="22" fill="#16565b"/>
+  <ellipse cx="23" cy="25" rx="19" ry="8" transform="rotate(-34 23 25)" stroke="#c5e5d4" stroke-width="1.4" fill="none"/>
+  <path d="M24 7Q25 21 37 23Q25 24 24 38Q22 25 11 23Q22 21 24 7" fill="#fff7d8"/>
+  <circle cx="37" cy="14" r="3.7" fill="#fab758"/></svg>问星图</div>
+  <nav id="nav" aria-label="主菜单"></nav>
+  <div id="identity">本机连接</div>
+</div></header>
+<main id="app"><noscript>需要启用 JavaScript 才能与本机问星图连接。</noscript></main>
+<dialog id="detail" aria-label="学习记录"></dialog>
+<dialog id="choice" aria-labelledby="choiceTitle"></dialog>
+<template id="landscape">
+<svg class="landscape" viewBox="0 0 540 580" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+ <linearGradient id="dawn" x2=".18" y2="1"><stop stop-color="#0a343e"/><stop offset=".47" stop-color="#1c616c"/><stop offset=".88" stop-color="#e39668"/></linearGradient>
+ <radialGradient id="glow"><stop stop-color="#ffdf87" stop-opacity=".7"/><stop offset="1" stop-color="#f4bc60" stop-opacity="0"/></radialGradient>
+ <linearGradient id="lake" x2="0" y2="1"><stop stop-color="#efba7f"/><stop offset=".52" stop-color="#87a7a0"/><stop offset="1" stop-color="#28616b"/></linearGradient>
+</defs>
+<rect width="540" height="580" fill="url(#dawn)"/>
+<circle cx="365" cy="341" r="161" fill="url(#glow)"/>
+<g stroke="#ffe9b0" stroke-width="1" stroke-opacity=".36" fill="none">
+ <path d="M-23 399 Q97 132 353 139 T583 45"/><path d="M2 47 Q323 -43 525 335" stroke-dasharray="3 6"/>
+ <circle cx="365" cy="341" r="178"/><circle cx="365" cy="341" r="206" stroke-dasharray="2 6"/>
+</g>
+<g fill="#fff3c8"><circle cx="365" cy="341" r="53" fill="#ffe4a4"/>
+<path d="M319 115Q321 137 337 139Q321 141 319 163Q317 141 301 139Q317 137 319 115"/>
+<circle cx="137" cy="204" r="4"/><circle cx="229" cy="156" r="3"/><circle cx="440" cy="118" r="3"/><circle cx="259" cy="265" r="2"/>
+<path d="M65 307L137 204L229 156L319 139L440 118M137 204L259 265L319 139" stroke="#f6e4a3" opacity=".5" fill="none"/>
+</g>
+<path d="M0 409L58 367 119 378 226 318 327 382 399 367 494 306 540 324V540H0" fill="#49747b"/>
+<path d="M0 375L80 332 149 345 245 403 285 420 442 387 540 313V511H0" fill="#215965"/>
+<path d="M0 428H540V580H0Z" fill="url(#lake)"/>
+<path d="M320 440H400M336 452H388M286 469H380M355 484H411M318 503H391M172 492H233" fill="none" stroke="#ffdaa0" stroke-width="3" stroke-linecap="round" opacity=".68"/>
+<path d="M0 329Q24 367 80 377T238 446L70 454 181 479 0 511ZM540 351Q518 376 449 406L325 423 467 442 403 451 540 465" fill="#123e49"/>
+<path d="M0 456L149 511 325 553 428 529 540 476V580H0" fill="#0d343e"/>
+</svg></template>
+<template id="sun">
+<figure><svg viewBox="0 0 840 233" role="img" aria-label="同一地点。太阳较低时，一束光在大气层中经过的距离更长。">
+<defs><linearGradient id="bg" x2="1" y2=".4"><stop stop-color="#103e51"/><stop offset=".6" stop-color="#386987"/><stop offset="1" stop-color="#cb775e"/></linearGradient>
+<marker id="arrow" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto"><path d="M0,0 L5,2.5 L0,5 Z" fill="#ffe5a1"/></marker></defs>
+<rect width="840" height="233" fill="url(#bg)"/>
+<path d="M-15 137 Q210 18 470 104 T890 247 V255 H-15Z" fill="#83c6d9" fill-opacity=".38" stroke="#a8d2e1"/>
+<circle cx="236" cy="36" r="16" fill="#fff1b9"/><circle cx="759" cy="111" r="27" fill="#ffdb82"/>
+<path d="M-20 200 Q234 96 478 199 T830 309 V350 H-20Z" fill="#123e45" stroke="#86c5b9" stroke-width="3"/>
+<path d="M236 54 V72M729 113 L529 127" stroke="#ffeab2" stroke-width="2" stroke-dasharray="5 5"/>
+<g stroke="#ffe5a1" stroke-width="3.5" marker-end="url(#arrow)"><path d="M236 72V139"/><path d="M529 127L247 147"/></g>
+<circle cx="236" cy="148" r="6" fill="#fffbe0"/>
+<g font-size="22" fill="#fffdf0"><text x="92" y="42">太阳较高</text><text x="258" y="113">较短</text><text x="409" y="117">较长</text><text x="625" y="74">太阳较低</text><text x="190" y="185">同一地点</text><text x="45" y="138">大气层</text></g></svg>
+<figcaption>两个时刻的光路示意 · 未按比例绘制</figcaption></figure>
+</template>
+</body></html>

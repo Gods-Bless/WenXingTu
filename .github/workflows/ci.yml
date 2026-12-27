@@ -1,0 +1,113 @@
+name: Rust offline checks
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Validate the current independent review for a developer preview
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: 1.101.0
+      CARGO_TERM_COLOR: always
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust and locked dependencies
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt --component clippy
+          rustc -Vv
+          cargo -V
+          cargo fetch --locked
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --frozen -- -D warnings
+      - run: cargo build --workspace --frozen
+      - run: cargo test --workspace --all-targets --frozen --no-fail-fast
+      - run: cargo test --workspace --doc --frozen
+      - run: cargo test -p wxt-local --frozen db01 -- --nocapture
+      - run: cargo doc --workspace --no-deps --frozen
+      - run: cargo run -p wxt-cli --frozen -- demo
+      - run: cargo run -p wxt-cli --frozen -- demo cancel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check public files and independent scenarios
+        run: |
+          python -I tools/release.py
+          python -I tools/test_release.py
+          python -I evals/independent.py
+      - name: Web pairing, receipts and profile isolation
+        run: python -I evals/browser.py
+      - name: Build the candidate and check the independent assessment
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --workspace --all-targets --frozen --no-fail-fast
+          cargo build --release --workspace --frozen
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            python -I tools/release.py --require-review --tag "$GITHUB_REF_NAME"
+          else
+            python -I tools/release.py --require-review
+          fi
+          python -I evals/large.py
+          python -I tools/bundle.py
+      - name: Export two verified synthetic snapshots
+        run: python -I evals/exchange.py create
+      - name: Share only the synthetic JSON pair
+        uses: actions/upload-artifact@v4
+        with:
+          name: wxt-replay-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/wxt-export/initial.wxt.json
+            ${{ runner.temp }}/wxt-export/revised.wxt.json
+          if-no-files-found: error
+          retention-days: 1
+
+  exchange:
+    needs: offline
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: 1.101.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the receiving CLI from this checkout
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo fetch --locked
+          cargo build --frozen -p wxt-cli
+      - name: Download only this run's synthetic snapshots
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wxt-replay-*
+          path: ${{ runner.temp }}/wxt-inbox
+          merge-multiple: false
+      - name: Import both foreign pairs and verify sources and deletions
+        run: python -I evals/exchange.py consume

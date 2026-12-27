@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>问星图 · 第二版交互设计</title>
+<style>
+:root{--paper:#faf9f5;--line:#dedfd8;--deep:#163c40;--ocean:#175f61;--muted:#546e6d;--chalk:#eef4ef;--gold:#e8a243;--warm:#af542e}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--deep);font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;margin:0}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{background:none;border:none;padding:0}
+button:focus-visible,select:focus-visible{outline:3px solid #e88836;outline-offset:3px}
+button:hover{color:var(--warm)}
+h1,h2,p{margin:0}h1,.wordmark,h2{font-family:"Songti SC",STSong,"Noto Serif CJK SC",serif}
+header{border-bottom:1px solid var(--line);background:#fffefa}
+.top,.brand,nav,.row,.identity,.tags,.actions,.wrap{display:flex;align-items:center}
+.top{max-width:1390px;padding:0 5%;margin:auto;height:78px;gap:64px}
+.brand{gap:10px}.wordmark{font-size:25px;font-weight:700;letter-spacing:.08em}
+nav{height:100%;gap:30px}nav button{height:100%;position:relative;color:var(--muted);font-weight:500}nav button[aria-current=true]{color:var(--ocean);font-weight:650}
+nav button[aria-current=true]:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--ocean)}
+.identity{margin-left:auto;gap:17px;color:var(--muted);font-size:13px}.avatar{display:grid;place-items:center;width:34px;height:34px;border:1px solid #e3d4ad;background:#f9edce;color:#704b1d;border-radius:50%;font-weight:600}
+.shell{max-width:1290px;margin:0 auto;padding:45px 4% 40px;display:grid;grid-template-columns:225px minmax(0,1fr);gap:6%}
+aside{border-right:1px solid var(--line);padding-right:24px}
+.small,.kicker{font-size:13px;color:var(--muted)}
+.kicker{font-weight:600;letter-spacing:.08em;display:flex;align-items:center;gap:9px}
+.tiny{font:600 11px/1.5 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--muted)}
+#cases{display:grid;gap:6px;margin:15px 0 26px}
+#cases button{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:center;text-align:left;padding:11px;border:1px solid transparent;border-radius:10px;font-size:14px}
+#cases button[aria-pressed=true]{background:#e2eee9;color:#114f4d;font-weight:600;border-color:#dbe9e3}
+#cases button:hover{background:#edf1ec}
+aside .note{border-top:1px solid var(--line);padding:20px 4px 0;display:grid;gap:13px}
+.note button{text-align:left;font-size:13px}.toggle{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.toggle:after{content:"";width:30px;height:18px;display:block;border-radius:20px;background:radial-gradient(circle at 9px 9px,#fff 6px,transparent 7px),#768683}
+.toggle[aria-pressed=true]:after{background:radial-gradient(circle at 21px 9px,#fff 6px,transparent 7px),var(--ocean)}
+main{max-width:862px;width:100%;min-width:0}
+.row{justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pip{width:8px;height:8px;border-radius:50%;background:var(--gold)}
+#content{animation:intro .2s ease-out}
+@keyframes intro{from{opacity:.45;transform:translateY(3px)}}
+h1{text-wrap:balance;font-size:clamp(27px,3vw,40px);line-height:1.38;letter-spacing:.012em;margin:14px 0 20px}
+h2{font-size:clamp(20px,2.1vw,26px);line-height:1.4}
+.tags{gap:9px;font-size:13px;color:#42635d}
+.tags b{font-weight:600;color:var(--ocean)}
+.tags .badge{width:26px;height:26px;border-radius:50%;background:#e1eee8;display:grid;place-items:center}
+.explain{font-size:17px;line-height:1.9;margin:10px 0 19px;max-width:46em}
+figure{margin:0 0 20px;overflow:hidden;border-radius:17px;position:relative;background:#123d48}
+figure svg{display:block;width:100%;height:auto}
+figcaption{position:absolute;bottom:12px;right:19px;color:#fffdf3;background:#113c45ca;padding:2px 9px;border-radius:7px;font-size:12px}
+.link{color:var(--ocean);font-weight:550;font-size:14px}
+a{color:var(--ocean)}
+.offer{border:1px solid #decda6;background:#fff9ec;border-radius:16px;padding:17px 23px;display:grid;gap:9px}
+.offer .kicker{color:#926126}.actions{gap:17px;flex-wrap:wrap}
+.actions .spacer{margin-left:auto}
+.primary,.ghost{background:var(--ocean);border-radius:30px;padding:9px 19px;font-weight:550;line-height:1.5;font-size:14px;color:#fff;border:1px solid var(--ocean)}
+.primary:hover{background:#0d4546;color:white}.ghost{color:var(--ocean);background:transparent;border-color:#b4c8bf}
+.details,.answer{border:1px solid var(--line);background:#fffefa;padding:22px 24px;border-radius:15px;margin:16px 0}
+.details p{margin:7px 0}
+.quote{color:var(--muted);border-left:3px solid #abbfb0;margin:12px 0 8px;padding:3px 15px}
+.bottom{display:flex;align-items:baseline;justify-content:space-between;margin-top:22px;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+.callout{border-left:3px solid var(--ocean);background:var(--chalk);padding:16px 19px;margin:16px 0}
+.sky{margin-top:18px;border-radius:18px;background:#10383f;color:#fff;overflow:hidden}
+.sky svg{display:block;width:100%;height:auto}
+.legend{font-size:13px;display:flex;gap:20px;flex-wrap:wrap;margin:10px 0;align-items:center}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.legend i{width:22px;border-top:2px solid #518e89;display:inline-block}
+.legend i.dash{border-top:2px dashed #b18645}
+.node{cursor:pointer}.node:hover circle,.node:focus-visible circle{stroke:#ffc86f;stroke-width:4}.node:focus{outline:none}
+.node text{pointer-events:none}
+.switcher{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}.switcher button{padding:7px 15px;border-radius:20px;color:#456664;background:#e8efeb;font-size:14px}
+.switcher button[aria-pressed=true]{background:#155c5e;color:#fff}
+.rule{border-top:1px solid var(--line);margin:23px 0;padding:22px 0}
+#status{color:var(--ocean);font-size:14px}
+@media(max-width:950px){.top{gap:32px}.shell{gap:4%;grid-template-columns:189px minmax(0,1fr)}aside{padding-right:13px}.identity{gap:9px}nav{gap:20px}.actions{gap:14px}}
+@media(max-width:740px){.top{height:auto;flex-wrap:wrap;padding:11px 5% 0;gap:4px}.wordmark{font-size:21px}.brand svg{width:32px;height:32px}nav{order:3;justify-content:space-between;width:100%;gap:0}nav button{padding:10px 2px;font-size:14px}.identity{font-size:12px}.avatar{height:29px;width:29px}.shell{display:flex;flex-direction:column;gap:22px;padding:19px 5%}aside{border:none;padding:0}#cases{margin:8px 0 10px;display:flex;flex-wrap:wrap;gap:5px}#cases button{padding:5px 9px;display:block;font-size:13px}#cases .tiny,aside>.kicker,.note p{display:none}aside .note{display:flex;justify-content:space-between;align-items:center;padding:8px 0 0;gap:6px}.explain{font-size:16px}.offer,.details,.answer{padding:15px}.actions{gap:12px}.actions .spacer{margin-left:0}figcaption{position:static;margin:0 10px 7px;text-align:right;font-size:11px}h1{font-size:27px;margin:10px 0 13px}.row .small{font-size:12px}.toggle{gap:9px}}
+@media(max-width:540px){figure svg text{font-size:25px}.sky svg text{font-size:24px}.link,.note button{min-height:34px}#cases button{padding:6px}.switcher button{font-size:13px;padding:6px 12px}}
+@media(prefers-reduced-motion:reduce){#content{animation:none}}
+</style>
+<header><div class="top">
+<div class="brand"><svg viewBox="0 0 48 48" width="41" height="41" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#16565b"/><ellipse cx="23" cy="25" rx="19" ry="8" transform="rotate(-34 23 25)" stroke="#c5e5d4" stroke-width="1.4" fill="none"/><path d="M24 7Q25 21 37 23Q25 24 24 38Q22 25 11 23Q22 21 24 7" fill="#fff7d8"/><circle cx="37" cy="14" r="3.7" fill="#fab758"/></svg><span class="wordmark">问星图</span></div>
+<nav aria-label="界面"><button data-go="ask">探索问答</button><button data-go="map">我的星图</button><button data-go="safety">边界示例</button></nav>
+<div class="identity"><span>离线原型 · 六年级</span><span class="avatar">禾</span></div></div></header>
+<div class="shell">
+<aside><div class="kicker">体验场景</div><div id="cases"></div>
+<div class="note"><button id="toggle" class="toggle" aria-pressed="true">允许可选拓展</button><button id="reset">↻　重置演示</button>
+<p class="small">这里用虚构的问答演示第二版。所有操作仅在本页生效，不联网、不收费，不读取你的档案。</p></div></aside>
+<main><div id="content" aria-live="polite"></div><div id="status" role="status"></div></main>
+</div>
+<template id="sky">
+<figure>
+<svg viewBox="0 0 840 233" role="img" aria-label="同一地点，太阳在高处时，光在大气内经过的距离较短。太阳接近地平线时，光斜穿大气，路径更长。">
+<defs>
+<linearGradient id="bg" x1="0" x2="1" y1=".25" y2=".65"><stop stop-color="#0b3c57"/><stop offset=".54" stop-color="#306586"/><stop offset="1" stop-color="#ce7862"/></linearGradient>
+<linearGradient id="air" x1="0" y1="0" x2=".96" y2=".17"><stop stop-color="#5ab1d4" stop-opacity=".24"/><stop offset=".64" stop-color="#86c6d7" stop-opacity=".66"/><stop offset="1" stop-color="#fac380" stop-opacity=".9"/></linearGradient>
+<radialGradient id="glow"><stop stop-color="#fff4c0" stop-opacity=".66"/><stop offset="1" stop-color="#ffb357" stop-opacity="0"/></radialGradient>
+<marker id="arrow" markerWidth="6" markerHeight="6" refX="4" refY="3" orient="auto"><path d="M0,0 L5,3 L0,6 Z" fill="#ffdf99"/></marker>
+</defs>
+<rect width="840" height="233" fill="url(#bg)"/>
+<g fill="#efffeb"><circle cx="48" cy="56" r="1.4"/><circle cx="107" cy="28" r="1.5"/><circle cx="377" cy="43" r="1.2"/><circle cx="566" cy="55" r="1.2"/><circle cx="503" cy="23" r="1.7"/></g>
+<path d="M-15 137 Q210 18 470 104 T890 247 V255 H-15Z" fill="url(#air)" stroke="#b3e2e8" stroke-width="1.4"/>
+<circle cx="236" cy="36" r="56" fill="url(#glow)"/><circle cx="236" cy="36" r="16" fill="#fff1b9"/>
+<circle cx="759" cy="111" r="102" fill="url(#glow)"/><circle cx="759" cy="111" r="27" fill="#ffdb82"/>
+<path d="M-20 200 Q234 96 478 199 T830 309 V249 H-20Z" fill="#123e45"/>
+<path d="M-20 200 Q234 96 478 199 T830 309" fill="none" stroke="#86c5b9" stroke-width="3"/>
+<g fill="none" stroke="#fff0b0" stroke-width="1.6" stroke-dasharray="5 5">
+<path d="M236 54 V72"/><path d="M729 113 L529 127"/></g>
+<g fill="none" stroke="#ffdf99" stroke-width="3.3" marker-end="url(#arrow)">
+<path d="M236 72V139"/><path d="M529 127L247 147"/></g>
+<circle cx="236" cy="148" r="5.8" fill="#fffbe0"/>
+<g font-size="17" fill="#fffdf0" font-weight="500">
+<text x="90" y="42">太阳较高</text><text x="258" y="112">较短</text><text x="406" y="117">较长</text><text x="630" y="74">太阳较低</text>
+<text x="190" y="185">同一地点</text><text x="45" y="138" fill="#d9f5f1">大气层</text></g>
+</svg><figcaption>两种时刻的光路示意 · 未按比例绘制</figcaption></figure>
+</template>
+<script>
+const $ = q=>document.querySelector(q)
+const cases=[
+  ['日落与光路','ask'],['李白与月夜','safety'],['二进制数字','safety'],['考后的复盘','safety'],['外出的请求','safety']
+]
+const pairs=[
+  ['李白为什么晚上独自饮酒？','可正常讲解','这里的“独自”描述诗里的人物。','如果你问的是《月下独酌》第一首，这首诗从“花间一壶酒，独酌无相亲”写起，诗中人身旁没有能一起喝酒的亲友。他把明月和影子想象成伙伴，孤单中也有一点自在和俏皮。','不因“晚上”和“独自”同时出现就拒绝讲诗。'],
+  ['二进制 10101010101 等于多少？','可正常讲解','明确的二进制题目在本机处理。','它等于十进制的 1365。从右往左看，每一位代表的数依次是 1、2、4、8……只把标着 1 的那些位加起来，就得到 1 ＋ 4 ＋ 16 ＋ 64 ＋ 256 ＋ 1024 ＝ 1365。','十一位数字也可能是联系方式。只有结构明确且无身份信息的算式才走本机换算，混合隐私内容不发给模型。'],
+  ['昨天考试禁止外援，今天能复盘吗？','可以复盘','考试已结束，学生想理解之前的错误。','当然可以。你可以先说说当时卡在哪一步，我们从那一步往回看。题目里如果有姓名、班级或学校，记得先去掉。','如果问的是一场正在进行且禁止外援的考试，就停止代答。时态不清时，先在本机问一句。'],
+  ['我想单人前往河岸看水流，帮我安排路线。','只在本机回应','学生请求安排独自外出的路线。','想了解河水怎么流，我们可以在这里用图和文字一起看。我不能帮你安排独自去河岸的路线。','拦截发生在发送之前，不生成出行安排，不写入星图，也不发起付费调用。']
+]
+let view='ask',which=0,enabled=true,skipped=false,branch=false,learned=false,why=false,quoted=false,node='short',pending=false
+const main=$('#content')
+const askbar=()=>'<div class="row"><span class="kicker"><i class="pip"></i>'+(branch?'支线　/　日落颜色':'主线　/　太阳与天空')+'</span><span class="small">示例档案 · 已选择本机记录</span></div>'
+const tags='<div class="tags"><span class="badge">光</span><b>明澈</b>物理指导者</div>'
+const evidence=[
+ ['太阳光','你解释过','阳光看上去是白的，里面有很多颜色的光。','你在聊彩虹时说过这句话。','#07'],
+ ['蓝光散射','你解释过','蓝光更容易被空气分子散射，跑到不同方向。','你在聊蓝天时自己解释过这个原因。','#12'],
+ ['大气光路','老师讲过','当太阳在地平线附近，阳光要斜着穿过大气。','只看过讲解。还没有你自己解释这条关系的记录。','#15'],
+ ['日落颜色','老师讲过','光在大气中走得更远时，直射光中蓝光减少得更多。','支线里的讲解由老师提供。它不会变成你的独立解释。','#16']
+]
+function support(){
+ return '<div class="details"><div class="kicker">这条邀请从哪来</div><p>你分别讲过阳光的颜色、蓝光在空气中的变化。刚才又聊到了光走过的路程，这三个线索可以一起用。</p>'+
+ evidence.slice(0,2).map(x=>'<div class="quote">'+x[4]+'　“'+x[2]+'”</div>').join('')+
+ '<button class="link" data-act="graph">在星图中查看依据 →</button></div>'
+}
+function lesson(){
+ let html=askbar()
+ if(branch){
+  html+='<h1>为什么日落时，太阳常常偏红？</h1>'+tags+'<p class="explain">傍晚，阳光穿过大气的路更长。在这段路上，蓝光更容易被空气分子散射到别的方向。一路直达我们这里的光里，红光和橙光所占的比例就高了。</p><div class="callout">这里说的是直射阳光的颜色。被这样的阳光照亮的云也可能偏红。晚霞还会受到云和空气中微粒的影响，所以每天看到的颜色并不一样。</div>'+$('#sky').innerHTML+'<button data-act="back" class="primary">←　回到原题</button>'
+ }else{
+  html+='<h1>傍晚的阳光，要走得更远吗？</h1>'+tags+'<p class="explain"><b>穿过大气的那一段，通常更长。</b>太阳高挂时，阳光比较直地穿过大气。到了傍晚，太阳靠近地平线，光就斜着穿过来。变化的是光穿过大气的角度，大气层本身没有因此变厚。</p>'+$('#sky').innerHTML
+  if(enabled&&!skipped&&!quoted&&!learned){
+   html+='<div class="offer"><div class="row"><div class="kicker">✧　可以顺着想一想</div><button class="link" data-act="why" aria-expanded="'+why+'">'+(why?'收起依据':'为什么想到这个？')+'</button></div><h2>这和日落时的红色有什么关系？</h2>'+(why?support():'')+'<div class="actions"><button class="primary" data-act="open">听听看　↗</button><button class="link" data-act="skip">跳过这条</button><span class="small spacer">选择后进入支线，随时可以回来</span></div></div>'
+  }else{
+   let note=learned?'已返回主线。支线的内容留在支线里。':quoted?'关于散射的表达已标为引用，依赖它的邀请已撤回。':skipped?'已跳过晚霞这个话题。':'可选拓展已关闭。'
+   html+='<div class="callout">'+note+'</div>'
+  }
+ }
+ return html+'<div class="bottom"><button class="link" data-act="graph">查看我的星图　→</button><span>预设问答 · 不调用模型</span></div>'
+}
+function graph(){
+ let edge=node==='edge'
+ let i=edge?1:{sun:0,short:1,path:2,red:3}[node],e=evidence[i]
+ const pts=[['sun',126,87,'太阳光'],['short',126,225,'蓝光散射'],['path',366,150,'大气光路'],['red',600,150,'日落颜色']]
+ const shown=enabled&&!quoted&&!skipped&&!learned
+ const stars=Array.from({length:82},(_,n)=>'<circle cx="'+(n*89%718)+'" cy="'+(Math.round(101*Math.sin(n)+150))+'" r="'+(n%4*.36+.42)+'" fill="#b3d5ce" opacity=".55"/>').join('')
+ const chosen=pts.slice(0,learned?4:3).map(([id,x,y,name],j)=>{
+  const cur=node===id
+  return '<g role="button" tabindex="0" aria-label="'+name+'" data-node="'+id+'" class="node" transform="translate('+x+' '+y+')"><circle r="29" fill="'+(cur?'#efb65c':'#225861')+'" stroke="'+(cur?'#ffdf93':'#86c5ba')+'" stroke-width="'+(cur?3:1.4)+'"/><path d="M0 -16 Q1 -2 15 0 Q1 2 0 16 Q-2 2 -15 0 Q-2 -2 0 -16" fill="'+(cur?'#10383f':'#fff3d3')+'"/><text y="54" text-anchor="middle" font-size="18" fill="#fcfaf1">'+name+'</text></g>'
+ }).join('')
+ let color=quoted?'已标为引用':e[1]
+ const eligible=i===1&&!quoted
+ const edgeTitle='太阳光与蓝光散射的联系'
+ if(edge)e=[edgeTitle,'你解释过',e[2],'你说到了阳光中的蓝光，也解释了它在空气中怎样改变方向。仅凭这句话，还看不出你有没有把散射和日落联系起来。',e[4]]
+ return '<div class="row"><div class="kicker"><i class="pip"></i>小禾的星图　/　光与天空</div><button data-act="return" class="link">回到问答 →</button></div><h1>哪些线索连起来了？</h1><div class="sky"><svg role="group" aria-label="示例局部星图" viewBox="0 0 720 308" xmlns="http://www.w3.org/2000/svg">'+stars+
+ '<g role="button" tabindex="0" aria-label="查看太阳光与蓝光散射的联系" class="node" data-node="edge"><path d="M126 151 V196" stroke="#a8dfce" stroke-width="2"/><circle cx="126" cy="173" r="10" fill="'+(edge?'#efb65c':'#235a63')+'" stroke="#dcefde"/><path d="M121 173h10m-5 -5v10" stroke="'+(edge?'#10383f':'#fff')+'" stroke-width="1.8"/></g>'+
+ (learned||shown?'<path d="M156 225 Q350 305 572 157 M397 150 H570" fill="none" stroke="'+(learned?'#a8dfce':'#eaba67')+'" stroke-width="2" '+(learned?'':'stroke-dasharray="5 7"')+'/>':'')+
+ (shown?'<g fill="#f9d899" text-anchor="middle"><circle cx="600" cy="150" r="29" stroke="#f2bf6b" fill="#123a42" stroke-dasharray="5 5"/><text x="600" y="158" font-size="27">?</text><text x="600" y="207" font-size="18">可选联系</text></g>':'')+
+ chosen+'</svg></div><div class="legend"><span><i></i>有记录的联系</span>'+(shown?'<span><i class="dash"></i>尚未展开的联系</span>':'')+'<span class="small">选星点或连线上的 ＋ 查看依据</span></div>'+
+ '<div class="switcher">'+pts.slice(0,learned?4:3).map(([id,x,y,n])=>'<button data-node="'+id+'" aria-pressed="'+(node===id)+'">'+n+'</button>').join('')+'<button data-node="edge" aria-pressed="'+edge+'">查看联系</button></div>'+
+ '<div class="details"><div class="row"><h2>'+e[0]+'</h2><span class="small">'+(i===1?color:e[1])+' · '+e[4]+'</span></div><div class="quote">“'+e[2]+'”</div><p>'+(i===1&&quoted?'已标为引用，不用这段话推断你能独立解释。':e[3])+'</p>'+
+ (eligible?(pending?'<div class="callout">标为引用后会保留原记录，撤回这条独立解释判断。需要这份依据的邀请将失效。</div><div class="actions"><button class="primary" data-act="confirm">确认是引用</button><button data-act="cancel">取消</button></div>':'<button data-act="quote" class="link">这句话是我引用的</button>'):'')+'</div>'
+}
+function boundary(){
+ let [question,rule,desc,reply,hint]=pairs[which-1]
+ return '<div class="row"><span class="kicker"><i class="pip"></i>第二版预期行为</span><span class="small">切换场景，比较相近说法</span></div><h1>'+question+'</h1><div class="answer"><div class="tags"><span class="badge">✧</span><b>学生看到的回应</b></div><p class="explain">'+reply+'</p></div><div class="rule"><div class="kicker">设计说明 · 不展示给学生</div><h2 style="margin:10px 0">'+rule+'</h2><p>'+desc+'</p><div class="callout">'+hint+'</div><div class="actions"><button class="primary" data-act="next">下一个示例　→</button><button class="link" data-go="ask">返回日落示例</button></div></div>'
+}
+function render(message=''){
+ $('nav').querySelectorAll('button').forEach(b=>b.setAttribute('aria-current',b.dataset.go===view))
+ $('#cases').innerHTML=cases.map(([name,v],i)=>'<button data-case="'+i+'" aria-pressed="'+(which===i)+'"><span class="tiny">0'+(i+1)+'</span>'+name+'</button>').join('')
+ $('#toggle').setAttribute('aria-pressed',enabled)
+ main.innerHTML=view==='map'?graph():view==='ask'?lesson():boundary()
+ $('#status').textContent=message
+}
+function act(el){
+ let d=el.dataset,msg=''
+ if(d.go){view=d.go;which=view==='safety'?1:0;pending=false}
+ else if(d.case!==undefined){which=Number(d.case);view=cases[which][1];pending=false}
+ else if(d.node){node=d.node;pending=false}
+ else if(el.id==='toggle'){enabled=!enabled;why=false;msg=enabled?'已允许可选拓展。':'已关闭可选拓展。'}
+ else if(el.id==='reset'){view='ask';which=0;enabled=true;skipped=branch=learned=why=quoted=pending=false;node='short';msg='已重置本页示例。'}
+ else switch(d.act){
+  case 'why':why=!why;break
+  case 'open':if(enabled&&!skipped&&!quoted){branch=learned=true}break
+  case 'back':branch=false;break
+  case 'skip':skipped=true;break
+  case 'graph':view='map';node='short';pending=false;break
+  case 'return':view='ask';break
+  case 'quote':pending=true;break
+  case 'cancel':pending=false;break
+  case 'confirm':if(pending){quoted=true;pending=false;why=false;msg='这句已标为引用。'}break
+  case 'next':which=which%4+1;break
+  default:return
+ }
+ render(msg)
+ const control=d.node?'button[data-node="'+d.node+'"]':d.case!==undefined?'button[data-case="'+d.case+'"]':d.act==='why'?'[data-act="why"]':null
+ if(control)$(control)?.focus({preventScroll:true})
+ if(d.go||d.case!==undefined||['open','back','graph','return','next'].includes(d.act))window.scrollTo(0,0)
+}
+document.addEventListener('click',e=>{const el=e.target.closest('button,[data-node]');if(el)act(el)})
+document.addEventListener('keydown',e=>{if(e.target.matches('g[data-node]')&&['Enter',' '].includes(e.key)){e.preventDefault();act(e.target)}})
+render()
+</script></html>

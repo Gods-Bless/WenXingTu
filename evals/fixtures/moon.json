@@ -1,0 +1,8 @@
+[
+  {"event":"start"},
+  {"event":"text","value":"可以。月光照到物体时，"},
+  {"event":"usage","input_tokens":48,"output_tokens":11,"cost_micros":1,"final_report":false},
+  {"event":"text","value":"背后有些地方接收到的光较少，就会出现影子。"},
+  {"event":"usage","input_tokens":48,"output_tokens":33,"cost_micros":2,"final_report":true},
+  {"event":"complete"}
+]

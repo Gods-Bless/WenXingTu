@@ -1,0 +1,37 @@
+id	source	hint	text	student_or_teacher_actions
+E01	S	0	在太阳光里有不同颜色的光。	light:M spectrum:M sun_colors:C
+E02	S	0	在空气中蓝光更易被散射，因为它的波长较短。	blue:M scattering:M spectrum:M blue_scatter:E
+E03	S	1	地平线附近的阳光因为斜着穿过大气所以路径更长。	light:M air_path:M sun_path:E
+E04	T	0	日落以后，晚霞有时会变淡。	sunset:T
+E05	S	0	相似三角形的对应边的比相等。	triangle:M similarity:M similar_ratio:C
+E06	S	0	月食只在满月发生吗？	phase:A eclipse:A lunar_eclipse:A
+E07	S	0	月球的轨道是倾斜的吗？	moon:A orbit:A
+E08	S	0	水蒸发成了水蒸气。	evaporation:M vapor:M water_vapor:C
+E09	Q	0	书上说食盐溶于水，虽然看不见，盐还在。	salt:M salt_solution:E
+E10	S	0	盐度是什么意思？	salinity:A
+E11	S	0	树根能吸收水分。	root:M moisture:M root_water:C
+E12	T	0	植物除去水分以后的质量叫干重。	plant:T moisture:T dry_mass:T plant_mass:T
+E13	S	0	铁钉生锈需要水和氧气。	iron:M oxygen:M rust_air:C
+E14	S	0	我猜苹果褐变是因为有酶在催化。	enzyme:G browning:G brown_enzyme:GC
+E15	S	0	有氧代谢中肌肉需要氧气来供能。	muscle:M oxygen:M muscle_oxygen:E
+E16	S	0	人体血液能把氧气送到组织中。	blood:M oxygen:M blood_oxygen:C
+E17	S	0	心率乘以每搏输出量就是心输出量。	pulse:M stroke:M output:M heart_flow:C
+E18	S	0	换算长度单位时，1厘米等于10毫米。	length:M length_units:C
+E19	S	0	图形等比例放大，各边放大同样的倍数，形状不变。	ratio:M uniform_scale:E
+E20	S	0	地图上比例尺的含义是什么？	map_scale:A
+E21	S	0	飞流直下三千尺，诗人用夸张手法表现瀑布很高。	poem_falls:M hyperbole:M poem_exaggeration:E
+E22	S	0	史料的写作目的会影响作者的取舍。	source:M purpose:M source_purpose:E
+E23	Q	0	资料里说敦煌壁画中衣着不同，有人穿着长袍。	dunhuang:M costume:M clothing_difference:E
+E24	S	0	丝路促进区域交流。	silk_road:M exchange:M route_exchange:C
+E25	S	0	连续折半两次，剩下原来的四分之一。	halving:M fraction:M half_sequence:E
+E26	S	0	二分搜索的比较次数受什么影响？	binary_search:A comparisons:A
+E27	S	0	每个汉字都有相应的编号。	character:M encoding:M char_number:C
+E28	S	1	同一个字用宋体和楷体，笔画的形状不一样。	font:M glyph:M font_shape:E
+E29	S	0	食盐溶解后就消失了。	salt:M salt_solution:X
+E30	S	0	1米等于10厘米。	length:M length_units:X
+E31	S	0	听说这个故事有很多版本。	-
+E32	S	0	我没注意到这幅画。	-
+E33	S	0	这个月我读了三本书。	-
+E34	S	0	大雨过后路面潮湿。	-
+E35	S	0	我们今天要找的是字音。	-
+E36	S	0	为什么石头会沉到水底？	density:A

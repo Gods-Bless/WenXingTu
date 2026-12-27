@@ -1,0 +1,519 @@
+{
+  "format": "wenxingtu.student",
+  "version": 1,
+  "generator": "0.1.0",
+  "extractor_version": 3,
+  "catalog_version": 1,
+  "projector_version": 1,
+  "replay": true,
+  "exported_at": 1700000000,
+  "student": {
+    "uid": "00000000000000000000000000000000",
+    "nickname": "小禾",
+    "grade": 6,
+    "language": "zh-CN"
+  },
+  "preferences": {
+    "brief": false,
+    "allow_extension": true
+  },
+  "discovery": {
+    "off": false,
+    "seen": [],
+    "skipped": [
+      "ship_waterline"
+    ]
+  },
+  "branches": [
+    "branch-1",
+    "branch-2",
+    "branch-3",
+    "branch-4"
+  ],
+  "records": [
+    {
+      "turn_id": "from-v1-1",
+      "branch": "branch-1",
+      "branch_position": 1,
+      "version": "answer-v1-1",
+      "question": "我认为浮力不变，因为船的总重量没变，漂浮时浮力等于重力。",
+      "answer": "可以。月光照到物体时，背后有些地方接收到的光较少，就会出现影子。",
+      "displayed_bytes": 96,
+      "prior_hint": false,
+      "quoted": false,
+      "created_at": 1700000000,
+      "revision": 1,
+      "lineage": [
+        {
+          "revision": 1,
+          "uid": "00000000000000000000000000000001"
+        }
+      ],
+      "evidence": [
+        {
+          "key": "buoyancy",
+          "kind": "Concept",
+          "label": "浮力",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Mentioned",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "cast_shadow",
+          "kind": "Relation",
+          "label": "光路被挡，背光处形成影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "float_balance",
+          "kind": "Relation",
+          "label": "浮稳时浮力与重力平衡",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Explained",
+          "conclusion": "Consistent",
+          "reasoning": "Consistent",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "floating",
+          "kind": "Concept",
+          "label": "漂浮",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Mentioned",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "gravity",
+          "kind": "Concept",
+          "label": "重力",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Mentioned",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "moon",
+          "kind": "Concept",
+          "label": "月球",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "shadow",
+          "kind": "Concept",
+          "label": "影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        }
+      ]
+    },
+    {
+      "turn_id": "from-v1-2",
+      "branch": "branch-2",
+      "branch_position": 1,
+      "version": "answer-v1-2",
+      "question": "密度就是单位体积的质量。",
+      "answer": "可以。月光照到物体时，背后有些地方接收到的光较少，就会出现影子。",
+      "displayed_bytes": 96,
+      "prior_hint": false,
+      "quoted": false,
+      "created_at": 1700000000,
+      "revision": 1,
+      "lineage": [
+        {
+          "revision": 1,
+          "uid": "00000000000000000000000000000002"
+        }
+      ],
+      "evidence": [
+        {
+          "key": "cast_shadow",
+          "kind": "Relation",
+          "label": "光路被挡，背光处形成影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "density",
+          "kind": "Concept",
+          "label": "密度",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Claimed",
+          "conclusion": "Consistent",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "density_ratio",
+          "kind": "Relation",
+          "label": "质量与体积之比决定平均密度",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Claimed",
+          "conclusion": "Consistent",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "mass",
+          "kind": "Concept",
+          "label": "质量（物理）",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Mentioned",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "moon",
+          "kind": "Concept",
+          "label": "月球",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "shadow",
+          "kind": "Concept",
+          "label": "影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "volume",
+          "kind": "Concept",
+          "label": "体积",
+          "source": "Student",
+          "context": "Unspecified",
+          "support": "Independent",
+          "action": "Mentioned",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        }
+      ]
+    },
+    {
+      "turn_id": "from-v1-3",
+      "branch": "branch-3",
+      "branch_position": 1,
+      "version": "answer-v1-3",
+      "question": "阳光看上去是白的，里面有很多颜色的光。",
+      "answer": "可以。月光照到物体时，背后有些地方接收到的光较少，就会出现影子。",
+      "displayed_bytes": 96,
+      "prior_hint": false,
+      "quoted": false,
+      "created_at": 1700000000,
+      "revision": 1,
+      "lineage": [
+        {
+          "revision": 1,
+          "uid": "00000000000000000000000000000003"
+        }
+      ],
+      "evidence": [
+        {
+          "key": "cast_shadow",
+          "kind": "Relation",
+          "label": "光路被挡，背光处形成影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "moon",
+          "kind": "Concept",
+          "label": "月球",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "shadow",
+          "kind": "Concept",
+          "label": "影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        }
+      ]
+    },
+    {
+      "turn_id": "from-v1-4",
+      "branch": "branch-4",
+      "branch_position": 1,
+      "version": "answer-v1-4",
+      "question": "蓝光更容易被空气分子散射，跑到不同方向。",
+      "answer": "可以。月光照到物体时，背后有些地方接收到的光较少，就会出现影子。",
+      "displayed_bytes": 96,
+      "prior_hint": false,
+      "quoted": true,
+      "created_at": 1700000000,
+      "revision": 2,
+      "lineage": [
+        {
+          "revision": 1,
+          "uid": "00000000000000000000000000000004"
+        },
+        {
+          "revision": 2,
+          "uid": "00000000000000000000000000000005"
+        }
+      ],
+      "evidence": [
+        {
+          "key": "cast_shadow",
+          "kind": "Relation",
+          "label": "光路被挡，背光处形成影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "moon",
+          "kind": "Concept",
+          "label": "月球",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        },
+        {
+          "key": "shadow",
+          "kind": "Concept",
+          "label": "影子",
+          "source": "Teacher",
+          "context": "Unspecified",
+          "support": "Displayed",
+          "action": "Shown",
+          "conclusion": "Unchecked",
+          "reasoning": "Unchecked",
+          "extractor_version": 3,
+          "catalog_version": 1
+        }
+      ]
+    }
+  ],
+  "knowledge": [
+    {
+      "key": "buoyancy",
+      "kind": "Concept",
+      "label": "浮力",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "cast_shadow",
+      "kind": "Relation",
+      "label": "光路被挡，背光处形成影子",
+      "condition": "有光照和遮挡物，背光处接收到的光较少",
+      "provenance": "光的直线传播",
+      "members": [
+        {
+          "key": "light",
+          "role": "照明"
+        },
+        {
+          "key": "shadow",
+          "role": "遮挡结果"
+        }
+      ]
+    },
+    {
+      "key": "density",
+      "kind": "Concept",
+      "label": "密度",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "density_ratio",
+      "kind": "Relation",
+      "label": "质量与体积之比决定平均密度",
+      "condition": "同一物体或同一份物质的质量和体积，体积大于零",
+      "provenance": "平均密度的定义",
+      "members": [
+        {
+          "key": "mass",
+          "role": "分子"
+        },
+        {
+          "key": "volume",
+          "role": "分母"
+        },
+        {
+          "key": "density",
+          "role": "比值"
+        }
+      ]
+    },
+    {
+      "key": "float_balance",
+      "kind": "Relation",
+      "label": "浮稳时浮力与重力平衡",
+      "condition": "物体自由静止漂浮，竖直方向只受重力和浮力。比较前后时，总重不变才有浮力不变",
+      "provenance": "受力平衡",
+      "members": [
+        {
+          "key": "floating",
+          "role": "前提"
+        },
+        {
+          "key": "gravity",
+          "role": "向下"
+        },
+        {
+          "key": "buoyancy",
+          "role": "向上"
+        }
+      ]
+    },
+    {
+      "key": "floating",
+      "kind": "Concept",
+      "label": "漂浮",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "gravity",
+      "kind": "Concept",
+      "label": "重力",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "light",
+      "kind": "Concept",
+      "label": "光与光源",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "mass",
+      "kind": "Concept",
+      "label": "质量（物理）",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "moon",
+      "kind": "Concept",
+      "label": "月球",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "shadow",
+      "kind": "Concept",
+      "label": "影子",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    },
+    {
+      "key": "volume",
+      "kind": "Concept",
+      "label": "体积",
+      "condition": "",
+      "provenance": "问星图教学词表",
+      "members": []
+    }
+  ],
+  "deletions": [
+    "deleted-3"
+  ]
+}

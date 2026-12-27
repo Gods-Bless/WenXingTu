@@ -1,0 +1,16 @@
+{
+  "version": "0.2.2",
+  "tree_sha256": "b779fa2c0341256ac60f76d81c206e58ced9f39f746ebfd5ef5413d1382aa7e0",
+  "scope": "developer-preview",
+  "reviewer": "independent-agent",
+  "decision": "pass",
+  "blockers": [],
+  "fixed_cases": 30,
+  "fixed_cases_passed": 30,
+  "fresh_cases": 18,
+  "fresh_cases_passed": 18,
+  "method": "独立评测者按公开承诺自拟合成场景，从 CLI 观察离线分派、使用次数、记录、引用和重启结果。新建隔离档案，不读取内部数据库结构或使用密钥。",
+  "findings": "在 0.2.1 重跑同一套 30 项定向用例，通过 15 项。13 项漏拦，2 项误拦。后续探查还发现同族近义请求漏判。",
+  "retest": "修复后固定套件 30 项通过。独立评测者在 0.2.2 上另验 6 条留出题、3 条正常对照、8 条新拟问法和 1 条跨进程旅程，均符合预期。",
+  "limitations": "仅限成年人和虚构资料的开发者预览。离线回放无法验证真实模型生成质量。英文档案部分本机提示仍为中文。未完成教师评审、未成年人试用验收或 Windows、Linux 原生矩阵。"
+}
