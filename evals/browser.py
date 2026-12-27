@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import subprocess
 import tempfile
@@ -27,13 +28,26 @@ class Client:
             raise RuntimeError("Host did not start or stopped unexpectedly")
         return msg
 
-    def api(self, route, value=None, expect=200, origin=None):
+    def api(self, route, value=None, expect=200, origin=None, *, split=False):
         http_conn = http.client.HTTPConnection(self.host, timeout=6)
         try:
             headers = {"Content-Type": "application/json", "Origin": origin or self.local}
             if self.auth:
                 headers["Authorization"] = self.auth
-            http_conn.request("POST", "/" + route, json.dumps(value), headers)
+            body = json.dumps(value).encode("utf-8")
+            if split:
+                # Force two writes. An early close can reset a Windows client's
+                # upload before it receives the response to a valid frame.
+                http_conn.putrequest("POST", "/" + route)
+                for name, field in headers.items():
+                    http_conn.putheader(name, field)
+                http_conn.putheader("Content-Length", str(len(body)))
+                http_conn.endheaders()
+                ready, _, _ = select.select([http_conn.sock], [], [], 0.12)
+                assert not ready, "server closed or responded before bounded body arrived"
+                http_conn.send(body)
+            else:
+                http_conn.request("POST", "/" + route, body, headers)
             r = http_conn.getresponse()
             assert r.status == expect, (route, r.status)
             assert r.getheader("Cache-Control") == "no-store"
@@ -43,13 +57,13 @@ class Client:
 
     def pair(self):
         self.api("state", expect=403)
-        self.api("pair", self.pin, expect=403, origin="null")
+        self.api("pair", self.pin, expect=403, origin="null", split=True)
         self.auth = "Bearer " + self.api("pair", self.pin)["token"]
         new_pin = re.search(r"[a-f0-9]{16}", self.line()).group()
         self.api("pair", self.pin, expect=403)
         self.pin = new_pin
         self.api("state", expect=403, origin="http://localhost")
-        self.seq = self.api("state")["seq"]
+        self.seq = self.api("state", split=True)["seq"]
 
     def begin(self, op, **fields):
         self.seq += 1

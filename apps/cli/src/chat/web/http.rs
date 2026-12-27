@@ -18,9 +18,12 @@ const BAD: &str = "400 Bad Request";
 struct Request<'a> {
     path: &'a str,
     auth: &'a str,
-    length: usize,
 }
-fn parse<'a>(bytes: &'a [u8], host: &str) -> Result<Request<'a>, &'static str> {
+struct Frame<'a> {
+    length: usize,
+    request: Result<Request<'a>, &'static str>,
+}
+fn parse<'a>(bytes: &'a [u8], host: &str) -> Result<Frame<'a>, &'static str> {
     let raw = std::str::from_utf8(bytes).map_err(|_| BAD)?;
     let mut lines = raw.split("\r\n");
     let mut words = lines.next().unwrap_or_default().split(' ');
@@ -46,11 +49,7 @@ fn parse<'a>(bytes: &'a [u8], host: &str) -> Result<Request<'a>, &'static str> {
         }
     }
     let field = |k: &str| fields.get(k).copied().unwrap_or("");
-    if field("host") != host
-        || fields.contains_key("transfer-encoding")
-        || fields.contains_key("expect")
-        || !matches!(field("sec-fetch-site"), "" | "same-origin" | "none")
-    {
+    if fields.contains_key("transfer-encoding") || fields.contains_key("expect") {
         return Err(DENIED);
     }
     let length = match fields.get("content-length") {
@@ -63,20 +62,31 @@ fn parse<'a>(bytes: &'a [u8], host: &str) -> Result<Request<'a>, &'static str> {
     if length > BODY {
         return Err(BAD);
     }
-    match method {
-        "GET" if length == 0 && matches!(path, "/" | "/app.js" | "/style.css" | "/favicon.ico") => {
-        }
-        "POST"
-            if field("origin") == format!("http://{host}")
-                && field("content-type") == JSON
-                && length > 0
-                && matches!(path, "/pair" | "/state" | "/run" | "/ack" | "/cancel") => {}
-        _ => return Err(DENIED),
-    }
-    Ok(Request {
-        path,
-        auth: field("authorization"),
+    // Decide authorization from the headers alone. For a valid, bounded
+    // frame consume even a rejected body before replying. Closing a socket
+    // with an unread upload can turn the intended 403 into a TCP reset.
+    let allowed = field("host") == host
+        && matches!(field("sec-fetch-site"), "" | "same-origin" | "none")
+        && match method {
+            "GET" => length == 0 && matches!(path, "/" | "/app.js" | "/style.css" | "/favicon.ico"),
+            "POST" => {
+                field("origin") == format!("http://{host}")
+                    && field("content-type") == JSON
+                    && length > 0
+                    && matches!(path, "/pair" | "/state" | "/run" | "/ack" | "/cancel")
+            }
+            _ => false,
+        };
+    Ok(Frame {
         length,
+        request: if allowed {
+            Ok(Request {
+                path,
+                auth: field("authorization"),
+            })
+        } else {
+            Err(DENIED)
+        },
     })
 }
 fn response(stream: &mut TcpStream, status: &str, ty: &str, data: &str) -> io::Result<()> {
@@ -88,6 +98,9 @@ fn response(stream: &mut TcpStream, status: &str, ty: &str, data: &str) -> io::R
     )
 }
 fn handle(mut stream: TcpStream, host: &str, portal: &Portal) -> io::Result<()> {
+    // Only the listener is nonblocking. Accepted sockets may inherit its
+    // mode on Windows. This bounded worker relies on blocking I/O timeouts.
+    stream.set_nonblocking(false)?;
     let mut buf = [0u8; HEADER + BODY];
     let mut n = 0;
     let deadline = Instant::now() + Duration::from_secs(4);
@@ -110,25 +123,29 @@ fn handle(mut stream: TcpStream, host: &str, portal: &Portal) -> io::Result<()> 
         }
     };
     let (head, data) = buf.split_at_mut(end + 4);
-    let req = match parse(&head[..end], host) {
+    let frame = match parse(&head[..end], host) {
         Ok(r) => r,
         Err(code) => return response(&mut stream, code, JSON, "{}"),
     };
     n -= end + 4;
-    if n > req.length {
+    if n > frame.length {
         return response(&mut stream, BAD, JSON, "{}");
     }
-    while n < req.length {
+    while n < frame.length {
         let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
             return Ok(());
         };
         stream.set_read_timeout(Some(rem))?;
-        let k = stream.read(&mut data[n..req.length])?;
+        let k = stream.read(&mut data[n..frame.length])?;
         if k == 0 {
             return Ok(());
         }
         n += k;
     }
+    let req = match frame.request {
+        Ok(req) => req,
+        Err(code) => return response(&mut stream, code, JSON, "{}"),
+    };
     let (ty, body) = match req.path {
         "/" => ("text/html", include_str!("index.html")),
         "/style.css" => ("text/css", include_str!("style.css")),
@@ -188,7 +205,13 @@ mod tests {
         let raw = format!(
             "POST /run HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Type: application/json\r\nContent-Length: 2"
         );
-        assert!(parse(raw.as_bytes(), host).is_ok());
+        let authorized = |s: &str| parse(s.as_bytes(), host).and_then(|f| f.request).is_ok();
+        assert!(authorized(&raw));
+        let denied = raw.replace("Origin: http", "Origin: https");
+        let frame = parse(denied.as_bytes(), host).unwrap();
+        assert_eq!(frame.length, 2);
+        assert!(matches!(frame.request, Err(DENIED)));
+        assert!(parse(raw.replace("Length: 2", "Length: 90000").as_bytes(), host).is_err());
         for s in [
             raw.replace("Origin: http", "Origin: https"),
             raw.replace("Host: 127.0.0.1", "Host: localhost"),
@@ -201,7 +224,7 @@ mod tests {
             raw.replace("/run", "/../secret"),
             raw.replace("POST", "GET"),
         ] {
-            assert!(parse(s.as_bytes(), host).is_err())
+            assert!(!authorized(&s))
         }
     }
 }
