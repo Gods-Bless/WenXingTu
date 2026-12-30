@@ -263,7 +263,7 @@ async fn r13_review_finishing_at_deadline_cannot_grant_display() {
         writer: Weak::new(),
     };
     let session = actor.open(profile).unwrap();
-    let mut ticket = actor.start(session, "问题", None, None).unwrap();
+    let mut ticket = actor.start(session, "问题", None, None, None).unwrap();
     let done = actor.supervisor.next().await;
     actor.active.as_mut().unwrap().transition(Phase::Reviewing);
     advance(actor.config.turn_timeout).await;

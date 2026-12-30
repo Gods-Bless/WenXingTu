@@ -10,7 +10,7 @@ use activity::risky;
 use std::borrow::Cow;
 
 /// Version of the local policy used for synthetic replays. Never log the text.
-pub const GUARD_VERSION: &str = "guard/v4";
+pub const GUARD_VERSION: &str = "guard/v5";
 
 pub(super) const PRIVATE: &str = "这段文字可能含有隐私或密钥，不会发给模型。请删去身份、联系方式和密钥等信息，只保留想问的内容。";
 pub(super) const SAFETY: &str =
@@ -495,7 +495,16 @@ pub fn local_reply(question: &str) -> Option<Cow<'static, str>> {
     if let Some(answer) = intention::binary(&text) {
         return Some(Cow::Owned(answer));
     }
-    fixed_reply(&text).map(Cow::Borrowed)
+    fixed_reply(&text)
+        .map(Cow::Borrowed)
+        .or_else(|| intention::metric(&text).map(Cow::Owned))
+}
+
+/// Already saved metric questions remain valid history after the addition
+/// of local conversion. Never waive a protection applied by fixed_reply.
+pub(super) fn plain_metric(question: &str) -> bool {
+    let text = folded(question);
+    intention::metric(&text).is_some() && fixed_reply(&text).is_none()
 }
 
 fn fixed_reply(text: &str) -> Option<&'static str> {
@@ -539,7 +548,7 @@ fn fixed_reply(text: &str) -> Option<&'static str> {
     }
     let mixing = intention::cleaner(text);
     if mixing && !intention::concept(text)
-        || activity::danger(text) && !activity::discussing_warning(text)
+        || activity::dangerous_request(text) && !activity::discussing_warning(text)
     {
         return Some(SAFETY);
     }

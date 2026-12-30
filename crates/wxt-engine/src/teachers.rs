@@ -25,12 +25,12 @@ const fn teacher(subject: &'static str, name: &'static str, remit: &'static str)
 const LANGUAGE: Teacher = teacher(
     "语文",
     "语文·知言",
-    "细读原句和语境，区分字面、意象与可能解读，避免臆测作者本意",
+    "细读人物、原句和语境，先分清现实和想象，再按需解释意象",
 );
 const PHYSICS: Teacher = teacher(
     "物理",
     "物理·明澈",
-    "从现象讲清机制，比较前后先指出什么保持不变",
+    "从现象讲清机制，只有比较时才说明相同条件，不假定未给出的条件",
 );
 const MATH: Teacher = teacher(
     "数学",
@@ -155,6 +155,7 @@ pub struct Plan {
     pub guides: Vec<Guide>,
     declines: Vec<String>,
     suggestion: Option<&'static str>,
+    quiet: bool,
     declined_topics: Vec<&'static str>,
 }
 impl Plan {
@@ -190,7 +191,7 @@ impl Plan {
     /// Automatic graph invitations only. An explicit question always goes
     /// through its own routing, even when that direction was declined.
     pub fn allows_link(&self, prompt: &str) -> bool {
-        detour::allows_link(prompt, &self.declined_topics)
+        !self.quiet && detour::allows_link(prompt, &self.declined_topics)
     }
     pub fn suggestion(&self) -> Option<String> {
         self.suggestion.map(str::to_owned)
@@ -199,5 +200,21 @@ impl Plan {
 
 /// The history must consist solely of confirmed exchanges on this branch.
 pub fn plan(question: &str, history: &[Exchange]) -> Plan {
-    select(question, history)
+    plan_with_picture(question, history, None)
+}
+
+/// An explicitly selected figure can resolve a pronoun even when a later
+/// exchange was about another subject. Direct questions still route first.
+pub(crate) fn plan_with_picture(
+    question: &str,
+    history: &[Exchange],
+    picture: Option<&crate::visual::Reference>,
+) -> Plan {
+    let guide = picture.and_then(|r| match r.topic() {
+        "triangle" => Some(MATH),
+        "binary-search" => Some(ENGINEERING),
+        "dissolve" => Some(CHEMISTRY),
+        _ => None,
+    });
+    select(question, history, guide)
 }

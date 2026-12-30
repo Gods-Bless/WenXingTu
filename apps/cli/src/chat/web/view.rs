@@ -1,26 +1,64 @@
 use super::*;
-use wxt_learning::{Kind, definition, project};
+use wxt_learning::{Kind, definition, display_question, project};
 use wxt_local::memory::Record;
 
-// Browser-only navigation and already confirmed display history. This is never
-// used to construct a model request. The engine owns all teaching context.
+// Only the explicitly selected state of a confirmed diagram can be referenced.
+// Browser navigation, presentation and the other turns are never sent as context.
 #[derive(Default)]
 pub(super) struct Browser {
-    levels: Vec<Vec<Value>>,
+    levels: Vec<Vec<Turn>>,
+    next_exploration: u64,
+    reference_rejected: bool,
+    // Like collaboration mode, scoped to the current profile visit.
+    pictures: PictureMode,
+    reading_revision: u64,
     page: String,
     detail: Option<i64>,
     consent: bool,
     preview: Option<i64>,
+    resume_preview: Option<i64>,
     note: String,
     graph_key: String,
     source_limit: usize,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum PictureMode {
+    #[default]
+    Auto,
+    Manual,
+    Off,
+}
+
+fn short_question(r: &Record, max_chars: usize) -> String {
+    if !r.displayable() {
+        return "当前保护规则已隐藏正文".to_owned();
+    }
+    let clean = display_question(&r.question);
+    let mut chars = clean.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+// Historical drawings are rebuilt from the currently visible text. Do not
+// consult new evidence or reconstruct a figure for a quotation/correction.
+fn record_diagram(r: &Record, grade: u8) -> Option<wxt_engine::visual::Diagram> {
+    if r.quoted || r.answer.is_empty() || !r.displayable() {
+        return None;
+    }
+    wxt_engine::visual::plan(grade, display_question(&r.question), &r.answer)
 }
 
 fn record(r: &Record) -> Value {
     if !r.displayable() {
         return json!({"id":r.id,"question":"当前保护规则已隐藏正文","hidden":true,"revision":r.revision});
     }
-    json!({"id":r.id,"question":r.question,"answer":r.answer,"quoted":r.quoted,"revision":r.revision,"hint":r.prior_hint,"suggested":r.question.starts_with(wxt_learning::SUGGESTED)})
+    json!({"id":r.id,"question":display_question(&r.question),"answer":r.answer,"quoted":r.quoted,"revision":r.revision,"hint":r.prior_hint,"suggested":r.question.starts_with(wxt_learning::SUGGESTED)})
 }
 async fn position(c: &Chat) -> AppResult<usize> {
     Ok(c.engine
@@ -30,8 +68,39 @@ async fn position(c: &Chat) -> AppResult<usize> {
         .depth)
 }
 impl Browser {
+    fn resolve(&self, selection: &Selection) -> Option<wxt_engine::visual::Reference> {
+        if self.pictures == PictureMode::Off || self.page != "ask" || self.detail.is_some() {
+            return None;
+        }
+        let source = self
+            .levels
+            .last()?
+            .iter()
+            .find(|t| t.body["explorationId"].as_u64() == Some(selection.source))?;
+        source.exploration.as_ref()?.reference(&selection.state)
+    }
+
+    fn set_pictures(&mut self, mode: PictureMode) {
+        if mode == PictureMode::Off && self.pictures != mode {
+            // Re-enabling pictures must not revive a previously issued handle.
+            for turn in self.levels.iter_mut().flatten() {
+                if let Some(body) = turn.body.as_object_mut() {
+                    body.remove("reference");
+                    if turn.exploration.is_some() {
+                        self.next_exploration += 1;
+                        body.insert("explorationId".into(), json!(self.next_exploration));
+                    }
+                }
+            }
+        }
+        self.pictures = mode;
+    }
+
     fn clear(&mut self) {
         self.levels.clear();
+        // Let the page discard its draft and anchors only after a successful
+        // change of conversation, including when a lost response is recovered.
+        self.reading_revision += 1;
         self.detail = None;
         self.page = "ask".into();
         self.graph_key.clear();
@@ -43,6 +112,9 @@ impl Browser {
         if op != "delete" {
             self.preview = None
         }
+        if op != "resume" {
+            self.resume_preview = None
+        }
         if let Some(c) = host.chat.as_mut()
             && op != "delete"
         {
@@ -50,7 +122,26 @@ impl Browser {
         }
         if op == "profiles" {
             host.stop().await?;
-            *self = Self::default();
+            *self = Self {
+                next_exploration: self.next_exploration,
+                ..Self::default()
+            };
+            return Ok(());
+        }
+        if op == "grade" && (1..=12).contains(&a.grade) {
+            if let Some(c) = host.chat.as_ref() {
+                let grade = a.grade.to_string();
+                if let Some(student) = select(&host.db, Some(c), &["grade", &grade]).await? {
+                    host.switch(student).await?;
+                    self.clear();
+                    self.consent = false;
+                    self.page = "settings".into();
+                    self.note = format!(
+                        "已调整为 {} 年级，并开启新的临时会话。已保存的学习记录不受影响。",
+                        a.grade
+                    );
+                }
+            }
             return Ok(());
         }
         if op == "create" || op == "choose" {
@@ -67,6 +158,17 @@ impl Browser {
             if let Some(student) = select(&host.db, None, &v).await? {
                 host.switch(student).await?;
                 self.clear();
+            } else {
+                self.note = if op == "choose" {
+                    "没有找到这个档案，请重新选择。"
+                } else if !nickname(text) {
+                    "请用 1 到 12 个汉字或字母，勿填真名。"
+                } else if !(1..=12).contains(&a.grade) {
+                    "请选择 1 到 12 年级。"
+                } else {
+                    "这个昵称已经用过了。请在上方选择已有档案，或换个昵称。"
+                }
+                .into();
             }
             return Ok(());
         }
@@ -107,12 +209,41 @@ impl Browser {
                 } else {
                     text
                 };
+                let reference = if let Some(choice) = &a.reference {
+                    // A draft attachment must never mask a local safety or
+                    // privacy response, even when the figure is no longer valid.
+                    if let Some(reply) = local_reply(text) {
+                        self.note = format!("本地提示　{reply}");
+                        return Ok(());
+                    }
+                    let Some(reference) = self.resolve(choice) else {
+                        self.note = "这一步已失效。请重新选择图解或移除引用，草稿仍在。".into();
+                        return Ok(());
+                    };
+                    use wxt_engine::exploration::{Intent, intent};
+                    if !matches!(intent(text), Intent::Question)
+                        || !wxt_engine::teaching::accepts_reference(text)
+                    {
+                        self.note = "要离开这道题，请先移除图解引用。".into();
+                        return Ok(());
+                    }
+                    Some(reference)
+                } else {
+                    None
+                };
                 self.page = "ask".into();
                 self.detail = None;
+                let selected = reference.as_ref().zip(a.reference.as_ref()).map(|(reference,choice)| {
+                    json!({"source":choice.source, "state":choice.state, "summary":reference.summary()})
+                });
                 match op {
                     "detour" => c.fork(db, &mut host.interrupt, &["/branch"]).await?,
                     "open" => c.discover(db, &mut host.interrupt, &["open"]).await?,
                     "branch" => c.fork(db, &mut host.interrupt, &["/branch", text]).await?,
+                    "ask" if reference.is_some() => {
+                        c.ask_prepared(db, &mut host.interrupt, Some(text), false, reference)
+                            .await?;
+                    }
                     _ => {
                         c.ask(db, &mut host.interrupt, Some(text)).await?;
                     }
@@ -124,11 +255,34 @@ impl Browser {
                 let depth = position(c).await?;
                 self.levels.resize_with(depth + 1, Vec::new);
                 if let Some(mut turn) = OUTPUT.with(|o| o.shown.take()) {
-                    turn["question"] = json!(title);
-                    turn["source"] = json!(c.book.selected);
+                    turn.body["question"] = json!(title);
+                    turn.body["source"] = json!(c.book.selected);
+                    if turn.exploration.is_some() {
+                        self.next_exploration += 1;
+                        turn.body["explorationId"] = json!(self.next_exploration);
+                    }
+                    if let Some(reference) = selected {
+                        turn.body["reference"] = reference;
+                        self.reference_rejected = false;
+                    }
                     let rows = &mut self.levels[depth];
+                    // A stable reading anchor even for repeated questions and a full window.
+                    let previous = rows
+                        .last()
+                        .and_then(|r| r.body["number"].as_u64())
+                        .unwrap_or(0);
+                    turn.body["number"] = json!(previous + 1);
                     if rows.len() >= 20 {
-                        rows.remove(0);
+                        let evicted = rows.remove(0);
+                        if let Some(id) = evicted.body["explorationId"].as_u64() {
+                            for t in rows.iter_mut().chain(std::iter::once(&mut turn)) {
+                                if t.body["reference"]["source"].as_u64() == Some(id)
+                                    && let Some(fields) = t.body.as_object_mut()
+                                {
+                                    fields.remove("reference");
+                                }
+                            }
+                        }
                     }
                     rows.push(turn);
                 }
@@ -155,6 +309,7 @@ impl Browser {
             "private" => {
                 c.memory_command(db, &["/private"]).await?;
                 self.clear();
+                self.note = "已停止记录并清空上文。未发送的草稿只留在当前页面。".into();
             }
             "page" if matches!(text, "ask" | "map" | "history" | "settings") => {
                 self.page = text.into();
@@ -168,11 +323,20 @@ impl Browser {
                 self.detail = None;
             }
             "quote" | "correct" if self.detail == Some(a.id) => {
-                if op == "correct"
-                    && (text.is_empty() || text.len() > 16384 || local_reply(text).is_some())
-                {
-                    self.note = "请用不含私人信息的文字更正。".into();
-                    return Ok(());
+                if op == "correct" {
+                    let error = if text.is_empty() {
+                        "更正内容不能为空，请写下你想改成的话。"
+                    } else if text.len() > 16384 {
+                        "更正内容太长，请缩短后再试。"
+                    } else if !wxt_engine::teaching::TeachingPolicy::allows_history_question(text) {
+                        "这段话未通过本机保护检查，请检查是否包含私人信息或危险操作。"
+                    } else {
+                        ""
+                    };
+                    if !error.is_empty() {
+                        self.note = error.into();
+                        return Ok(());
+                    }
                 }
                 let page = self.page.clone();
                 let args = if op == "quote" {
@@ -193,7 +357,51 @@ impl Browser {
                 c.memory_command(db, &["/forget", &id, "confirm"]).await?;
                 self.clear();
                 self.page = "history".into();
-                self.note = "记录与对应依据已删除。已回到临时模式。".into();
+                self.note =
+                    "记录与对应依据已删除。已回到临时模式，原有记录其余部分不受影响。".into();
+            }
+            "resumePreview" if !c.local && self.detail == Some(a.id) => {
+                if c.load_resume(db, a.id).await?.is_some() {
+                    self.resume_preview = Some(a.id);
+                }
+            }
+            "resume" if !c.local && self.resume_preview.take() == Some(a.id) => {
+                if host.key.is_some() && !self.consent {
+                    self.note = "请先确认本次会话的外发范围。".into();
+                    return Ok(());
+                }
+                if let Some((rows, truncated)) = c.load_resume(db, a.id).await?
+                    && let Some(count) = c.apply_resume(a.id, &rows, truncated).await?
+                {
+                    let turns = rows
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| Turn {
+                            body: json!({
+                                "number": i + 1,
+                                "question": display_question(&r.question),
+                                "answer": r.answer,
+                                "diagram": record_diagram(r,c.student.grade),
+                                "guides": [],
+                                "source": r.id,
+                            }),
+                            exploration: None,
+                        })
+                        .collect();
+                    self.clear();
+                    self.levels.push(turns);
+                    self.note = format!(
+                        "已恢复至 #{}（共 {} 轮），现在可以接着往下问。",
+                        a.id, count
+                    );
+                }
+            }
+            "pictures" if matches!(text, "auto" | "manual" | "off") => {
+                self.set_pictures(match text {
+                    "manual" => PictureMode::Manual,
+                    "off" => PictureMode::Off,
+                    _ => PictureMode::Auto,
+                });
             }
             "setting" if matches!(text, "brief" | "normal" | "extend" | "focus") => {
                 c.settings(db, Some(text)).await?;
@@ -230,6 +438,7 @@ impl Browser {
 
     pub(super) async fn process(&mut self, host: &mut Host, a: Command) -> AppResult<Value> {
         self.note.clear();
+        self.reference_rejected = a.reference.is_some();
         if let Err(e) = self.apply(host, &a).await {
             match e.downcast_ref::<StoreError>() {
                 Some(StoreError::NotFound | StoreError::Invalid | StoreError::Conflict) => {
@@ -243,7 +452,14 @@ impl Browser {
         if self.note.is_empty() {
             self.note = OUTPUT.with(|o| o.notes.take()).join("\n");
         }
-        self.snapshot(host).await
+        let mut view = self.snapshot(host).await?;
+        if self.reference_rejected {
+            view["referenceRejected"] = json!(true);
+        }
+        if a.op == "private" {
+            view["keepDraft"] = json!(true);
+        }
+        Ok(view)
     }
     pub(super) async fn snapshot(&mut self, host: &mut Host) -> AppResult<Value> {
         let db = &host.db;
@@ -267,11 +483,32 @@ impl Browser {
         let who = c.student.id.clone();
         let prefs = db.discovery(who.clone()).await?;
         v["profile"] = json!({"name":c.student.nickname,"grade":c.student.grade});
+        v["readingRevision"] = json!(self.reading_revision);
         v["recording"] = json!(c.book.recording());
         v["adapt"] = json!(c.book.adapt);
         v["prefs"] = json!({"brief":c.preferences.brief,"extend":c.preferences.allow_extension,"links":!prefs.off,"team":format!("{:?}",c.mode).to_ascii_lowercase()});
         v["depth"] = json!(self.levels.len().saturating_sub(1));
-        v["turns"] = json!(self.levels.last().cloned().unwrap_or_default());
+        v["pictures"] = json!(self.pictures);
+        let turns = self
+            .levels
+            .last()
+            .into_iter()
+            .flatten()
+            .map(|turn| {
+                let mut body = turn.body.clone();
+                if self.pictures == PictureMode::Off {
+                    if let Some(fields) = body.as_object_mut() {
+                        fields.remove("diagram");
+                        fields.remove("explorationId");
+                        fields.remove("reference");
+                    }
+                } else if let Some(spec) = &turn.exploration {
+                    body["exploration"] = json!(spec);
+                }
+                body
+            })
+            .collect();
+        v["turns"] = Value::Array(turns);
         v["offer"] = json!(
             c.links
                 .pending
@@ -281,8 +518,15 @@ impl Browser {
         v["detour"] = json!(c.detour);
         if self.page == "history" {
             let rows = db.history(who.clone(), 128).await?;
-            v["history"]=json!(rows.iter().map(|r|json!({"id":r.id,"question":if r.displayable(){r.question.chars().take(80).collect::<String>()}else{"当前保护规则已隐藏正文".to_owned()},"quoted":r.quoted})).collect::<Vec<_>>());
+            v["history"] = json!(
+                rows.iter()
+                    .map(|r| json!({"id":r.id,"question":short_question(r, 80),"quoted":r.quoted}))
+                    .collect::<Vec<_>>()
+            );
             v["count"] = json!(db.count_records(who.clone()).await?);
+        }
+        if self.page == "settings" {
+            v["teachers"] = json!(wxt_engine::teachers::roster());
         }
         if self.page == "map" {
             match c.current_evidence(db).await {
@@ -307,6 +551,11 @@ impl Browser {
         if let Some(id) = self.detail {
             let r = db.record(who.clone(), id).await?;
             v["detail"] = record(&r);
+            if self.pictures != PictureMode::Off
+                && let Some(diagram) = record_diagram(&r, c.student.grade)
+            {
+                v["detail"]["diagram"] = json!(diagram);
+            }
             if self.preview == Some(id) {
                 let items = c.current_evidence(db).await?;
                 let mut touched = items
@@ -317,6 +566,16 @@ impl Browser {
                 touched.sort();
                 touched.dedup();
                 v["deleting"] = json!(touched);
+            }
+            if self.resume_preview == Some(id)
+                && let Ok(Some((rows, truncated))) = c.load_resume(db, id).await
+            {
+                v["resumeTruncated"] = json!(truncated);
+                v["resuming"] = json!(
+                    rows.iter()
+                        .map(|row| json!({"id": row.id, "question": short_question(row, 40)}))
+                        .collect::<Vec<_>>()
+                );
             }
         }
         let me = db.usage(host.opt.account().into(), Some(who)).await?;

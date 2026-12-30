@@ -109,7 +109,7 @@ fn message(error: EngineError) -> String {
         Teaching(TeachingError::NeedsClarification) => {
             "请补充原题或关键条件。".into()
         }
-        Teaching(TeachingError::Blocked) => "本次内容未通过本地保护检查。请勿提供私人信息。普通问题也可能被误拦，可以换个说法。已发送的请求可能计费。".into(),
+        Teaching(TeachingError::Blocked) => "本次内容未通过本地保护检查，未展示回答。普通问题也可能被误拦，可以换个说法。请勿提供私人信息。已发送的请求可能计费。".into(),
         Teaching(e) => e.to_string(),
         Storage(StoreError::BudgetExceeded) => {
             "剩余额度不足，未发起调用。可用 /usage 查看。".into()
@@ -257,6 +257,17 @@ impl Chat {
         question: Option<&str>,
         generated: bool,
     ) -> AppResult<bool> {
+        self.ask_prepared(db, interrupt, question, generated, None)
+            .await
+    }
+    async fn ask_prepared(
+        &mut self,
+        db: &Arc<SqliteStore>,
+        interrupt: &mut Interrupt,
+        question: Option<&str>,
+        generated: bool,
+        reference: Option<wxt_engine::visual::Reference>,
+    ) -> AppResult<bool> {
         // Keep the origin across an explicit retry of this same question.
         if question.is_some() {
             self.generated_question = generated;
@@ -305,10 +316,11 @@ impl Chat {
                         data=tokio::time::timeout(std::time::Duration::from_millis(500),load)=>data.unwrap_or(Err(StoreError::Unavailable)),
                     };
                     match snapshot {
-                        Ok(items) => wxt_engine::teaching::LessonHint::select(
+                        Ok(items) => wxt_engine::teaching::LessonHint::select_for_picture(
                             self.student.id.clone(),
                             q,
                             &items,
+                            reference.as_ref(),
                         ),
                         Err(_) => {
                             feedback!("本机星图暂不可用，本次按普通方式讲解。");
@@ -324,7 +336,7 @@ impl Chat {
                 tokio::select! {
                     biased;
                     _=interrupt.recv()=>{feedback!("已取消。");return Ok(false);}
-                    result=h.ask_with_hint(&self.session,q,hint)=>result,
+                    result=h.ask_with_reference(&self.session,q,hint,reference)=>result,
                 }
             }
             None => match self.retry.take() {
@@ -367,7 +379,7 @@ impl Chat {
             Phase::Ready => {
                 let ready = t0.elapsed();
                 let displayed = if web::active() {
-                    web::deliver(h, &mut ticket).await
+                    web::deliver(h, &mut ticket, question).await
                 } else {
                     display(h, &mut ticket, interrupt).await
                 };

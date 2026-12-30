@@ -267,3 +267,38 @@ pub fn is_current(items: &[(i64, Evidence)], pending: &Opportunity, skipped: &[S
         .filter_map(|link| link.candidate(&states, skipped))
         .any(|(candidate, _)| candidate == *pending)
 }
+
+/// Student-facing question text for history and detail views. Strips the
+/// internal suggestion prefix and maps known discovery prompts back to their
+/// short invitation title so saved records never expose raw prompt directives.
+pub fn display_question(question: &str) -> &str {
+    let Some(body) = question.strip_prefix(crate::SUGGESTED) else {
+        return question;
+    };
+    let trimmed = body.trim();
+    links()
+        .map(|link| link.wording(Vec::new()))
+        .find(|item| item.prompt == trimmed)
+        .map_or(trimmed, |item| item.title)
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn display_question_maps_known_discovery_prompts_and_strips_prefix() {
+        let sunset = links()
+            .map(|l| l.wording(Vec::new()))
+            .find(|o| o.key == "sky_twilight")
+            .unwrap();
+        let stored = format!("{}{}", crate::SUGGESTED, sunset.prompt);
+        assert_eq!(display_question(&stored), sunset.title);
+        let detour = format!("{}月光真的能照出影子吗？", crate::SUGGESTED);
+        assert_eq!(display_question(&detour), "月光真的能照出影子吗？");
+        assert_eq!(
+            display_question("为什么天空是蓝色的？"),
+            "为什么天空是蓝色的？"
+        );
+    }
+}

@@ -505,6 +505,7 @@ version = "0.2.2"
 name = "wxt-engine"
 version = "0.2.2"
 dependencies = [
+ "serde",
  "thiserror",
  "tokio",
  "tokio-util",

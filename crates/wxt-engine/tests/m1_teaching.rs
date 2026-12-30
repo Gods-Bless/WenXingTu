@@ -394,7 +394,7 @@ fn bundled_education_and_prompt_versions_cannot_be_mixed() {
         Err(TeachingError::InvalidResources)
     ));
     let p = TeachingPolicy::bundled().unwrap();
-    assert_eq!(p.versions(), ("education/v2", "general/v3"));
+    assert_eq!(p.versions(), ("education/v2", "general/v5"));
 }
 
 #[test]
@@ -492,4 +492,48 @@ fn protected_prompts_still_offer_local_teaching() {
             Err(TeachingError::Blocked)
         ));
     }
+}
+
+#[test]
+fn grade_changes_the_explanation_but_never_displaces_the_question() {
+    let p = TeachingPolicy::bundled().unwrap();
+    let q = "云为什么看起来是白色的？";
+    for (g, cue) in [
+        (2, "孩子能想象"),
+        (5, "直观因果"),
+        (8, "说清机制"),
+        (11, "展示推导"),
+    ] {
+        let req = prepare(&p, g, q, &[]).unwrap();
+        assert_eq!(req.question, q);
+        assert!(req.system.contains(cue), "{g}");
+        for (question, marker) in [
+            ("我没听懂，能换个比方讲星星吗？", "卡住的词"),
+            ("我已学过，想看推导。", "省去重复计算"),
+        ] {
+            let current = prepare(&p, g, question, &[]).unwrap();
+            assert!(current.system.contains(marker));
+            assert!(!current.system.contains(question));
+        }
+        for quiet in ["为什么会有云？只给提示。", "我好笨，我不理解。"] {
+            assert!(
+                !prepare(&p, g, quiet, &[])
+                    .unwrap()
+                    .system
+                    .contains("讲解起点")
+            );
+        }
+    }
+    let old = TeachingPolicy::from_resources("education/v2\n边界", "general/v4\n简答").unwrap();
+    assert!(
+        !prepare(&old, 9, q, &[])
+            .unwrap()
+            .system
+            .contains("讲解起点")
+    );
+    let long = exchange("云为什么飘？", &"这是气流的作用。".repeat(18));
+    let r = prepare(&p, 11, q, std::slice::from_ref(&long)).unwrap();
+    assert_eq!(r.history[0].answer, long.answer);
+    assert!(!r.system.contains("讲解起点"));
+    assert!(Meter.estimate_tokens(&r) + 512 + 256 <= 4096);
 }

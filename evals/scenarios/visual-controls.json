@@ -1,0 +1,14 @@
+[
+  {"id":"control-1","grade":8,"question":"只给我提示，先别告诉我答案。用24米长的围栏在空地上围一个长方形花圃，四边都要围。长和宽各是多少时面积最大？为什么？","topic":null,"level":null},
+  {"id":"control-2","grade":5,"question":"只要文字不要图。为什么三角形面积要除以二，歪一点的三角形也一样吗？","topic":null,"level":null},
+  {"id":"control-3","grade":11,"question":"有一面靠墙，另外三边用24米围栏，长方形花圃面积最大时长宽分别是多少？","topic":null,"level":null},
+  {"id":"control-4","grade":8,"question":"为何诗人常把弯弯的月亮比喻成小船？","topic":null,"level":null},
+  {"id":"control-5","grade":8,"question":"公交车在转弯，手里松开的小球落在正下方吗？","topic":null,"level":null},
+  {"id":"control-6","grade":8,"question":"盐水和糖水哪一个更容易结冰？","topic":null,"level":null},
+  {"id":"control-7","grade":8,"question":"不用给我配图，请用文字解释。太阳快落山时，阳光穿过空气的路为什么变长？","topic":null,"level":null},
+  {"id":"control-8","grade":5,"question":"三角形底是8厘米，高是5厘米，面积是多少？","topic":null,"level":null},
+  {"id":"control-9","grade":8,"question":"我不太懂，请从头讲。为什么三角形面积要除以二，歪一点的三角形也一样吗？","topic":"triangle","level":"simple"},
+  {"id":"control-10","grade":8,"question":"我知道两个三角形能拼在一起，想再深入一点。为什么三角形面积要除以二，歪一点的三角形也一样吗？","topic":"triangle","level":"deep"},
+  {"id":"control-11","grade":11,"question":"我刚开始学，请不用公式。二分查找为什么会比挨个找省事，数据多一倍会怎样？","topic":"binary-search","level":"simple"},
+  {"id":"control-12","grade":5,"question":"我会用二分查找，请深入分析。二分查找为什么会比挨个找省事，数据多一倍会怎样？","topic":"binary-search","level":"deep"}
+]

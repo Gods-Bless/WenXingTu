@@ -65,6 +65,7 @@ fn request_allowlist_excludes_identifiers_credentials_and_tool_access() {
     let mut expected: Value =
         serde_json::from_str(include_str!("../../../../evals/fixtures/chat-request.json")).unwrap();
     expected["model"] = json!("deepseek-flash");
+    expected["temperature"] = json!(0.2);
     expected["thinking"] = json!({"type":"disabled"});
     assert!(serde_json::from_slice::<Value>(&encoded).unwrap() == expected);
     assert_eq!(provider().estimate_tokens(&req), encoded.len() as u64);

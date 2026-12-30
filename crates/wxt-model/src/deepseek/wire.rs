@@ -51,10 +51,13 @@ pub(super) fn encode(model: DeepSeekModel, req: &ModelRequest) -> Result<Vec<u8>
         role: "user",
         content: &req.question,
     });
+    // Prefer stable explanations over sampling several alternative phrasings.
+    // This is not a determinism or factuality guarantee.
     let body = serde_json::json!({
         "model": model.id(),
         "messages": messages,
         "max_tokens": req.max_output_tokens,
+        "temperature": 0.2,
         "stream": true,
         "stream_options": {"include_usage": true},
         "thinking": {"type": "disabled"},

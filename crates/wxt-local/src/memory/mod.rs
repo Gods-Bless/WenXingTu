@@ -11,10 +11,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 use wxt_domain::StudentId;
-use wxt_engine::{
-    ledger::StoreError,
-    teaching::{TeachingPolicy, local_reply},
-};
+use wxt_engine::{ledger::StoreError, teaching::TeachingPolicy};
 
 #[derive(Clone)]
 pub struct Grant {
@@ -63,7 +60,7 @@ impl Record {
             return false;
         };
         valid_text(&self.question)
-            && local_reply(&self.question).is_none()
+            && TeachingPolicy::allows_history_question(&self.question)
             && (self.answer.is_empty() || policy.review(&self.answer).is_ok())
     }
 }

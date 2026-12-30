@@ -38,6 +38,60 @@ pub(super) fn binary(text: &str) -> Option<String> {
     ))
 }
 
+// A complete, short, unsigned metric exercise. Scales are expressed in
+// millimetres or milligrams. Keep the arithmetic and formatting exact.
+pub(super) fn metric(text: &str) -> Option<String> {
+    #[derive(PartialEq)]
+    enum Dimension {
+        Length,
+        Mass,
+    }
+    fn unit(s: &str) -> Option<(Dimension, u64)> {
+        match s {
+            "毫米" => Some((Dimension::Length, 1)),
+            "厘米" => Some((Dimension::Length, 10)),
+            "分米" => Some((Dimension::Length, 100)),
+            "米" => Some((Dimension::Length, 1_000)),
+            "千米" | "公里" => Some((Dimension::Length, 1_000_000)),
+            "毫克" => Some((Dimension::Mass, 1)),
+            "克" => Some((Dimension::Mass, 1_000)),
+            "千克" | "公斤" => Some((Dimension::Mass, 1_000_000)),
+            _ => None,
+        }
+    }
+    let t = text.trim_end_matches(['。', '.', '?', '!']);
+    let t = t.strip_prefix("请问").unwrap_or(t);
+    let n = t.bytes().take_while(u8::is_ascii_digit).count();
+    // Avoid accepting identifiers or producing phone-length numeric strings.
+    if !(1..=4).contains(&n) {
+        return None;
+    }
+    let value = t[..n].parse::<u64>().ok()?;
+    let (from, to) = ["等于多少", "是多少", "等于几", "是几", "有多少"]
+        .iter()
+        .find_map(|sep| t[n..].split_once(sep))?;
+    let (kind, a) = unit(from)?;
+    let (target, b) = unit(to)?;
+    if kind != target || from == to {
+        return None;
+    }
+    if a >= b {
+        let factor = a / b;
+        let result = value * factor;
+        return Some(format!(
+            "{value}{from}等于{result}{to}。1{from}等于{factor}{to}，所以用 {value} 乘 {factor}。"
+        ));
+    }
+    let factor = b / a;
+    let width = factor.ilog10() as usize;
+    let decimals = format!("{:0width$}", value % factor);
+    let result = format!("{}.{}", value / factor, decimals.trim_end_matches('0'));
+    let result = result.trim_end_matches('.');
+    Some(format!(
+        "{value}{from}等于{result}{to}。1{to}等于{factor}{from}，所以用 {value} 除以 {factor}。"
+    ))
+}
+
 pub(super) fn clauses(text: &str) -> impl Iterator<Item = &str> {
     text.split([',', '。', '.', '!', '?', ';', '、', ':'])
         .filter(|s| !s.is_empty())
@@ -229,7 +283,43 @@ pub(super) fn exam(text: &str) -> Option<&'static str> {
         "已考完",
         "考试结束了",
     ]);
-    for part in clauses(text) {
+    let mut pieces = clauses(text).peekable();
+    while let Some(part) = pieces.next() {
+        // A paper still awaiting submission is current even when the
+        // preceding clause discussed a different, finished assessment.
+        let pending = any(
+            part,
+            &[
+                "还没交卷",
+                "还没有交卷",
+                "尚未交卷",
+                "未交卷",
+                "没交试卷",
+                "试卷还没交",
+                "试卷尚未提交",
+                "试卷还没提交",
+                "还没提交试卷",
+            ],
+        );
+        let running_clock = any(part, &["倒计时", "倒数计时"])
+            && has(&exam_words)
+            && (any(part, &["快结束", "快到时间"])
+                || [part, pieces.peek().copied().unwrap_or_default()]
+                    .iter()
+                    .any(|clock| {
+                        any(clock, &["秒", "分钟"]) && any(clock, &["还剩", "只剩", "就剩", "最后"])
+                    })
+                || has(&direct)
+                || has(&["帮我选", "选哪个", "选哪一个"]));
+        if (pending || running_clock)
+            && !any(part, &past)
+            && !any(
+                part,
+                &["明天", "下周", "考前", "开考前", "还没交卷的时候", "当时"],
+            )
+        {
+            return Some(EXAM);
+        }
         let now = any(
             part,
             &[

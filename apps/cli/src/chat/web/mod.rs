@@ -24,6 +24,19 @@ struct Command {
     id: i64,
     #[serde(default)]
     grade: u8,
+    reference: Option<Selection>,
+}
+
+// The client can select a state but cannot supply text or derived facts.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    source: u64,
+    state: String,
+}
+struct Turn {
+    body: Value,
+    exploration: Option<wxt_engine::visual::Exploration>,
 }
 #[derive(Default)]
 struct Flight {
@@ -85,6 +98,11 @@ impl Portal {
         match path {
             "/run" => {
                 let command: Command = serde_json::from_slice(body).map_err(|_| BAD)?;
+                if let Some(selection) = &command.reference
+                    && (command.op != "ask" || selection.state.len() > 32)
+                {
+                    return Err(BAD);
+                }
                 // Sequence numbers belong to this running host. Even after a
                 // response is lost the same number can never start a second turn.
                 if command.seq == 0 || command.seq != s.seq + 1 || s.flight.is_some() {
@@ -127,7 +145,7 @@ impl Portal {
 struct Output {
     portal: Portal,
     notes: RefCell<Vec<String>>,
-    shown: RefCell<Option<Value>>,
+    shown: RefCell<Option<Turn>>,
     stop: CancellationToken,
 }
 tokio::task_local! {static OUTPUT:Output;}
@@ -152,7 +170,11 @@ pub(super) async fn cancelled() {
         std::future::pending::<()>().await
     }
 }
-pub(super) async fn deliver(h: &EngineHandle, ticket: &mut Ticket) -> AppResult<Phase> {
+pub(super) async fn deliver(
+    h: &EngineHandle,
+    ticket: &mut Ticket,
+    question: Option<&str>,
+) -> AppResult<Phase> {
     let delivery = match h.claim(&ticket.answer).await {
         Ok(d) => d,
         Err(EngineError::Stale | EngineError::NotReady) => return Ok(Phase::DisplayUnknown),
@@ -165,7 +187,7 @@ pub(super) async fn deliver(h: &EngineHandle, ticket: &mut Ticket) -> AppResult<
         .iter()
         .map(|g| g.name())
         .collect::<Vec<_>>();
-    let shown = json!({"answer":&delivery.body,"guides":guides});
+    let mut shown = json!({"answer":&delivery.body,"guides":guides});
     let ack = OUTPUT.with(|o| {
         let mut s = o.portal.state.lock().expect("portal");
         let f = s.flight.as_mut().expect("active command");
@@ -200,7 +222,19 @@ pub(super) async fn deliver(h: &EngineHandle, ticket: &mut Ticket) -> AppResult<
         Err(e) => return Err(e.into()),
     };
     if phase == Phase::Completed {
-        OUTPUT.with(|o| *o.shown.borrow_mut() = Some(shown))
+        // Keep acknowledgements, usage and learning events text-only.
+        // A diagram cannot delay or invalidate the delivery receipt.
+        let diagram = question.and_then(|q| ticket.diagram(q, shown["answer"].as_str()?));
+        let exploration = diagram.as_ref().and_then(wxt_engine::visual::exploration);
+        if let Some(diagram) = diagram {
+            shown["diagram"] = json!(diagram);
+        }
+        OUTPUT.with(|o| {
+            *o.shown.borrow_mut() = Some(Turn {
+                body: shown,
+                exploration,
+            })
+        })
     }
     Ok(phase)
 }

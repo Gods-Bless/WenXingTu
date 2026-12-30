@@ -10,6 +10,7 @@ mod supervisor;
 pub use supervisor::panel::Panel;
 pub mod teachers;
 pub mod teaching;
+pub mod visual;
 
 use crate::{
     ledger::{Limit, StoreError, UsageLedger},
@@ -163,6 +164,8 @@ pub struct Ticket {
     pub attempt: AttemptId,
     pub panel: Panel,
     pub prior_hint: bool,
+    visual_grade: u8,
+    visual_cue: Option<visual::Cue>,
     pub task: TaskId,
     pub branch: BranchId,
     pub consent: Consent,
@@ -173,6 +176,12 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    /// Present an already accepted answer with the same teaching cue as
+    /// its originating request, without loading the graph again.
+    pub fn diagram(&self, question: &str, answer: &str) -> Option<visual::Diagram> {
+        visual::for_lesson(self.visual_grade, question, answer, self.visual_cue)
+    }
+
     pub fn status(&self) -> Status {
         self.state.borrow().latest
     }
@@ -254,6 +263,7 @@ enum Command {
         Message,
         Option<AnswerKey>,
         Option<teaching::LessonHint>,
+        Option<Arc<visual::Reference>>,
         Reply<Ticket>,
     ),
     Claim(AnswerKey, Reply<Delivery>),
@@ -320,6 +330,19 @@ impl EngineHandle {
         question: impl Into<String>,
         hint: Option<teaching::LessonHint>,
     ) -> Result<Ticket> {
+        self.ask_with_reference(session, question, hint, None).await
+    }
+
+    /// A user-selected snapshot of a reviewed diagram, separate from the
+    /// student's words. The host authorizes the source turn and branch first.
+    /// Only an explicit retry of this question can reuse the same snapshot.
+    pub async fn ask_with_reference(
+        &self,
+        session: &SessionKey,
+        question: impl Into<String>,
+        hint: Option<teaching::LessonHint>,
+        reference: Option<visual::Reference>,
+    ) -> Result<Ticket> {
         let body = question.into();
         if body.len() > 64 * 1024 {
             return Err(EngineError::Invalid);
@@ -330,6 +353,7 @@ impl EngineHandle {
                 Message::text(Role::Student, body),
                 None,
                 hint,
+                reference.map(Arc::new),
                 r,
             )
         })
@@ -342,6 +366,7 @@ impl EngineHandle {
                 key.session.clone(),
                 Message::text(Role::Student, String::new()),
                 Some(key.clone()),
+                None,
                 None,
                 r,
             )

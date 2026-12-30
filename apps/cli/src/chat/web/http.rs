@@ -68,7 +68,13 @@ fn parse<'a>(bytes: &'a [u8], host: &str) -> Result<Frame<'a>, &'static str> {
     let allowed = field("host") == host
         && matches!(field("sec-fetch-site"), "" | "same-origin" | "none")
         && match method {
-            "GET" => length == 0 && matches!(path, "/" | "/app.js" | "/style.css" | "/favicon.ico"),
+            "GET" => {
+                length == 0
+                    && matches!(
+                        path,
+                        "/" | "/app.js" | "/figures.js" | "/style.css" | "/favicon.ico"
+                    )
+            }
             "POST" => {
                 field("origin") == format!("http://{host}")
                     && field("content-type") == JSON
@@ -149,6 +155,7 @@ fn handle(mut stream: TcpStream, host: &str, portal: &Portal) -> io::Result<()> 
     let (ty, body) = match req.path {
         "/" => ("text/html", include_str!("index.html")),
         "/style.css" => ("text/css", include_str!("style.css")),
+        "/figures.js" => ("text/javascript", include_str!("figures.js")),
         "/app.js" => ("text/javascript", include_str!("app.js")),
         "/favicon.ico" => return response(&mut stream, "204 No Content", "image/x-icon", ""),
         _ => {

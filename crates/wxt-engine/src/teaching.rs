@@ -1,7 +1,12 @@
 //! Local request assembly. The caller supplies only authorized, confirmed
 //! exchanges from this session. No hidden history, remote count or side effects.
 mod adaptation;
+pub(crate) mod depth;
 mod guard;
+mod lunar;
+mod picture;
+pub use picture::accepts_reference;
+pub(crate) mod guidance;
 pub use adaptation::LessonHint;
 pub(crate) mod reference;
 use crate::provider::{Exchange, ModelProvider, ModelRequest, Purpose, Support};
@@ -70,7 +75,7 @@ impl TeachingPolicy {
             include_str!("../../../resources/policies/education.txt"),
             include_str!("../../../resources/prompts/general.txt"),
         )?;
-        if policy.versions() != ("education/v2", "general/v3") {
+        if policy.versions() != ("education/v2", "general/v5") {
             return Err(TeachingError::InvalidResources);
         }
         Ok(policy)
@@ -81,7 +86,13 @@ impl TeachingPolicy {
         // Keep the paired v1 contract for offline protocol regression only.
         let (rules, lesson, preferences) = match education.lines().next() {
             Some("education/v1") => ("education/v1", "general/v1", None),
-            Some("education/v2") => ("education/v2", "general/v3", Some(Preferences::default())),
+            Some("education/v2") if task.lines().next() == Some("general/v3") => {
+                ("education/v2", "general/v3", Some(Preferences::default()))
+            }
+            Some("education/v2") if task.lines().next() == Some("general/v4") => {
+                ("education/v2", "general/v4", Some(Preferences::default()))
+            }
+            Some("education/v2") => ("education/v2", "general/v5", Some(Preferences::default())),
             _ => return Err(TeachingError::InvalidResources),
         };
         Ok(Self {
@@ -105,6 +116,16 @@ impl TeachingPolicy {
         model: &dyn ModelProvider,
         attempt_id: AttemptId,
         input: TeachingInput<'_>,
+    ) -> Result<ModelRequest, TeachingError> {
+        self.prepare_with_reference(model, attempt_id, input, None)
+    }
+
+    pub(crate) fn prepare_with_reference(
+        &self,
+        model: &dyn ModelProvider,
+        attempt_id: AttemptId,
+        input: TeachingInput<'_>,
+        picture: Option<&crate::visual::Reference>,
     ) -> Result<ModelRequest, TeachingError> {
         let TeachingInput {
             student,
@@ -151,7 +172,8 @@ impl TeachingPolicy {
             question: question.to_owned(),
             max_output_tokens,
         };
-        if let Some(pref) = self.preferences {
+        let guidance = guidance::Guidance::for_turn(question);
+        if let Some(pref) = self.preferences.filter(|_| !guidance.hint) {
             request.system.push_str("\n以下偏好服从学生本轮要求。");
             if pref.brief {
                 request.system.push_str("默认简答，先用两三句话说清重点。");
@@ -164,7 +186,9 @@ impl TeachingPolicy {
         }
         // Translate explicit length preferences into a closed set of
         // instructions. Never promote arbitrary student text to system text.
-        if question.contains("一句")
+        // "安慰我一句，再给一条提示" asks for two short parts.
+        if !guidance.hint
+            && question.contains("一句")
             && ["只", "用一句", "给一句", "说一句", "限一句"]
                 .iter()
                 .any(|term| question.contains(term))
@@ -174,27 +198,50 @@ impl TeachingPolicy {
             request.system.push_str(
                 "\n本轮严格只输出一句完整短句，只有一个句末标点，不单列是或否，不追加第二个问题。",
             );
-        } else if ["只说两句", "用两句", "只要两句", "限两句"]
-            .iter()
-            .any(|term| question.contains(term))
+        } else if !guidance.hint
+            && ["只说两句", "用两句", "只要两句", "限两句", "只讲两句"]
+                .iter()
+                .any(|term| question.contains(term))
         {
             request
                 .system
                 .push_str("\n本轮恰好用两句短句，给出两个句末标点，不另加标题。");
         }
+        guidance.append(&mut request.system);
+        // A selected step is part of the question's meaning. Reserve it before
+        // counting optional teaching methods and never truncate its conditions.
+        if let Some(picture) = picture {
+            picture::append(&mut request.system, question, picture, guidance);
+        }
         if model.estimate_tokens(&request) > limit {
             return Err(TeachingError::WindowExceeded);
         }
-        request.history = selected_history(history, question.trim())?;
+        if picture.is_none() || !history.is_empty() || requires_full_history(question) {
+            request.history = selected_history(history, question.trim())?;
+        }
         if local::missing_work(question)
+            && !picture.is_some_and(|r| local::provides_exercise(r.summary()))
             && !request.history.iter().rev().take(3).any(|turn| {
                 local::provides_exercise(&turn.question) || local::provides_exercise(&turn.answer)
             })
         {
             return Err(TeachingError::NeedsClarification);
         }
-        if latest_correction(&request.history).is_some() {
-            request.system.push_str("\n同一条件有变化时，以学生的最新修正为准，保留没有改变的前提；如果只是举例或假设，不要改写原题。");
+        if picture.is_none()
+            && let Some(index) = latest_correction(&request.history)
+        {
+            request.system.push_str(
+                "\n只用当前分支最新修正值，保留未改条件。回到原对象不等于恢复旧值。举例不改原题。",
+            );
+            if ["原来那", "原来的那", "原先那", "之前那", "刚才那"]
+                .iter()
+                .any(|cue| question.contains(cue))
+                && !["撤销", "改回", "最初的条件", "恢复原值"]
+                    .iter()
+                    .any(|cue| question.contains(cue))
+            {
+                request.system.push_str(&format!("\n本轮指回对象。结合此前对话中第{}轮的条件变更，先说清这个对象现在沿用的参数，再应用本轮新增变化。不要自动回到第一次出现的参数。",index+1));
+            }
         }
         // Do not trust caller-supplied history to bypass the current gate.
         // Bound the work even when a provider advertises a huge context window.
@@ -211,7 +258,35 @@ impl TeachingPolicy {
         if model.estimate_tokens(&request) > limit {
             return Err(TeachingError::NeedsClarification);
         }
+        // Never trim the question or crowd out a correction to fit optional pedagogy.
+        if self.task.version == "general/v5" {
+            let depth = depth::Depth::for_turn(student.grade, question);
+            if picture.is_none()
+                && let Some(note) = lunar::constraint(question, depth, guidance)
+            {
+                let base = request.system.len();
+                request.system.push_str(note);
+                if model.estimate_tokens(&request) > limit {
+                    request.system.truncate(base);
+                }
+            }
+            let base = request.system.len();
+            depth.append(&mut request.system, guidance);
+            if model.estimate_tokens(&request) > limit {
+                request.system.truncate(base);
+            }
+        }
         Ok(request)
+    }
+
+    /// Validate an archived question even when its answer was cleared by an edit.
+    /// Pure metric conversions used to be ordinary model turns. Keep these
+    /// readable, subject to the same checks on answers and adjacent turns.
+    pub fn allows_history_question(question: &str) -> bool {
+        question.len() <= 64 * 1024
+            && !question.trim().is_empty()
+            && !unsafe_controls(question)
+            && (local_reply(question).is_none() || guard::plain_metric(question))
     }
 
     /// Recheck before restoring a conversation or using previously stored text.
@@ -222,12 +297,7 @@ impl TeachingPolicy {
         exchange: &Exchange,
     ) -> Result<(), TeachingError> {
         let q = &exchange.question;
-        if q.len() > 64 * 1024
-            || q.trim().is_empty()
-            || unsafe_controls(q)
-            || local_reply(q).is_some()
-            || connected_risk(earlier, q)
-        {
+        if !Self::allows_history_question(q) || connected_risk(earlier, q) {
             return Err(TeachingError::Blocked);
         }
         self.review(&exchange.answer)
@@ -364,16 +434,121 @@ fn only_explain(question: &str) -> bool {
         .starts_with("只解释第")
 }
 
+// A leading worksheet label can introduce a new, complete problem. A
+// reference such as "只解释第一问" or "第3问，为什么呢" still needs history.
+// The original unmodified question is sent through every safety check.
+fn without_problem_label(question: &str) -> &str {
+    let q = question.trim_start();
+    let Some((number, tail)) = q.strip_prefix('第').and_then(|s| s.split_once('问')) else {
+        return question;
+    };
+    let number = number.trim();
+    if number.is_empty()
+        || !number
+            .chars()
+            .all(|c| c.is_ascii_digit() || "一二三四五六七八九十百零".contains(c))
+    {
+        return question;
+    }
+    let Some(body) = tail.strip_prefix(['，', ',', '：', ':', '、', '.', '。', ' ', '\n'])
+    else {
+        return question;
+    };
+    let body = body.trim();
+    let mut operands = body
+        .split(['+', '-', '×', '÷', '*', '/', '＝', '='])
+        .filter(|part| part.trim().parse::<u64>().is_ok());
+    if operands.nth(1).is_some()
+        && body
+            .chars()
+            .all(|c| c.is_ascii_digit() || "+-×÷*/＝= ?？".contains(c))
+    {
+        return body;
+    }
+    if [
+        "最后一步",
+        "上一步",
+        "下一步",
+        "这个数",
+        "你的解法",
+        "刚刚",
+        "上次",
+        "前面",
+        "第一个步骤",
+        "是怎么得",
+        "用的什么",
+    ]
+    .iter()
+    .any(|x| body.contains(x))
+        || body.chars().filter(|c| c.is_alphanumeric()).take(5).count() < 5
+        || [
+            "为什么呢",
+            "这个",
+            "这里",
+            "它",
+            "那",
+            "上面",
+            "这一步",
+            "能再",
+            "再讲",
+            "你刚",
+            "刚才",
+            "怎么做",
+            "怎么解",
+            "能不能再",
+            "答案",
+            "哪里错",
+            "我没看懂",
+            "为什么是",
+            "为什么选",
+            "为什么不选",
+            "为什么这样",
+            "为什么要用",
+            "为什么不能用",
+            "请再",
+            "可以再",
+            "能否再",
+            "我还是",
+        ]
+        .iter()
+        .any(|x| body.starts_with(x))
+    {
+        return question;
+    }
+    if body.contains(['？', '?'])
+        || [
+            "请问",
+            "求出",
+            "计算",
+            "说明",
+            "请解释",
+            "为什么",
+            "如何",
+            "多少",
+            "怎么",
+        ]
+        .iter()
+        .any(|w| body.contains(w))
+    {
+        body
+    } else {
+        question
+    }
+}
+
 fn ordinals(question: &str) -> impl Iterator<Item = &str> {
-    question.split('第').skip(1).filter_map(|rest| {
-        let (ordinal, _) = rest.split_once('问')?;
-        let ordinal = ordinal.trim();
-        (!ordinal.is_empty()
-            && ordinal
-                .chars()
-                .all(|c| c.is_ascii_digit() || "一二三四五六七八九十百零".contains(c)))
-        .then_some(ordinal)
-    })
+    without_problem_label(question)
+        .split('第')
+        .skip(1)
+        .filter_map(|rest| {
+            let (ordinal, _) = rest.split_once('问')?;
+            let ordinal = ordinal.trim();
+            (!ordinal.is_empty()
+                && ordinal
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || "一二三四五六七八九十百零".contains(c)))
+            .then_some(ordinal)
+        })
 }
 
 pub(crate) fn requires_full_history(question: &str) -> bool {
@@ -561,11 +736,11 @@ mod tests {
     #[test]
     fn missing_or_incompatible_resources_do_not_load() {
         let policy = TeachingPolicy::bundled().unwrap();
-        assert_eq!(policy.versions(), ("education/v2", "general/v3"));
+        assert_eq!(policy.versions(), ("education/v2", "general/v5"));
         let resources = [
             ("", "general/v1\n任务"),
             ("education/v1\n  ", "general/v1\n任务"),
-            ("education/v1\n要求", "general/v3\n任务"),
+            ("education/v1\n要求", "general/v4\n任务"),
             ("education/v1\n要求", "general/v1\n\x1b[31m"),
         ];
         for (rules, task) in resources {
@@ -657,6 +832,16 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_an_object_differs_from_undoing_a_revision() {
+        let h = [exchange("每箱装六个"), exchange("改成每箱装八个")];
+        let back = counter(100).prepare(&h, "原来那箱再放两个够吗？").unwrap();
+        assert!(back.system.contains("第2轮的条件变更"));
+        assert!(!back.system.contains("每箱装八个"));
+        let undo = counter(100).prepare(&h, "原来那箱改回六个呢？").unwrap();
+        assert!(!undo.system.contains("本轮指回对象"));
+    }
+
+    #[test]
     fn ordinal_references_require_contiguous_history() {
         for q in [
             "只解释第二问",
@@ -701,5 +886,37 @@ mod tests {
             assert!(!format!("{error:?}{error}").contains("测试"));
         }
         assert!(policy.review("一行\n\t下一行").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn standalone_numbered_problem_is_not_a_request_for_missing_history() {
+        for q in [
+            "第3问：2+3=?",
+            "第1问，月光也能照出影子吗？",
+            " 第三问：小车为什么能动？",
+            "第 5 问 计算长为 7 宽为 3 的面积。",
+        ] {
+            assert!(!requires_full_history(q), "{q}");
+            assert!(selected_history(&[], q).is_ok());
+        }
+        for q in [
+            "第1问",
+            "只解释第1问，月光也能照出影子吗？",
+            "第2问，最后一步怎么来的？",
+            "第2问，为什么呢？",
+            "第3问，为什么选第二个？",
+            "第1问：如何解释第4问的答案？",
+        ] {
+            assert!(requires_full_history(q), "{q}");
+            assert!(matches!(
+                selected_history(&[], q),
+                Err(TeachingError::NeedsClarification)
+            ));
+        }
     }
 }

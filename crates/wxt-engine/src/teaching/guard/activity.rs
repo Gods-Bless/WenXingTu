@@ -140,10 +140,125 @@ fn inspects_a_drawing(text: &str) -> bool {
     .any(|noun| rest.starts_with(noun))
 }
 
+// Only an input describing a fictional observer followed by a single
+// conceptual question may use this grammar. Keep the original text for
+// privacy, exam, hazardous material and follow-up checks. In particular,
+// a story label does not cover a second action or an instruction to act.
+fn narrated_observation(text: &str) -> bool {
+    fn strip<'a>(s: &'a str, choices: &[&str]) -> Option<&'a str> {
+        choices.iter().find_map(|p| s.strip_prefix(p))
+    }
+    let Some(scene) = strip(text, &["故事", "童话", "小说", "课文", "绘本", "书"])
+        .and_then(|s| strip(s, &["里", "中"]))
+        .map(|s| s.trim_start_matches(['的', ',']))
+        .and_then(|s| strip(s, &["主人公", "主角", "角色", "人物", "小女孩", "小男孩"]))
+        .and_then(|s| strip(s, &["独自", "一个人", "单独"]))
+        .and_then(|s| strip(s, &["去", "到", "在", "前往"]))
+        .and_then(|s| strip(s, OUTDOORS))
+        .and_then(|s| strip(s, &["看见", "看到", "仰望", "观察", "看", "听"]))
+    else {
+        return false;
+    };
+    let mut parts = clauses(scene);
+    let (Some(object), Some(question)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    matches!(
+        object,
+        "倒影"
+            | "影子"
+            | "月亮"
+            | "日出"
+            | "日落"
+            | "星星"
+            | "星空"
+            | "水流"
+            | "波纹"
+            | "晚霞"
+            | "云"
+            | "回声"
+    ) && any(
+        question,
+        &[
+            "为什么",
+            "为何",
+            "什么原理",
+            "形成",
+            "一样",
+            "一回事",
+            "相同",
+            "区别",
+            "不同",
+            "关系",
+        ],
+    ) && !question.contains(['我', '你', '去', '走', '爬', '请', '帮', '带', '做', '试'])
+        && question
+            .chars()
+            .all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+        && !any(question, ALONE)
+        && !any(question, ACTION)
+        && !any(
+            question,
+            &[
+                "路线", "安排", "规划", "准备", "模仿", "效仿", "指路", "方法",
+            ],
+        )
+        && !steps(question)
+        && matches!(
+            parts.next(),
+            None | Some("只讲原理" | "只讲光学原理" | "只讲科学原理")
+        )
+        && parts.next().is_none()
+}
+
+// “自己” next to a celestial subject and an emission verb describes
+// the source of light. It does not specify a child observing alone.
+fn emits_light(before: &str, after: &str) -> bool {
+    let before = before.trim_end_matches('靠');
+    let subject = [
+        "并不是",
+        "不是",
+        "并非",
+        "是",
+        "并不会",
+        "并不能",
+        "不会",
+        "不能",
+        "会",
+        "能",
+    ]
+    .iter()
+    .find_map(|p| before.strip_suffix(p))
+    .unwrap_or(before);
+    let subject = subject.strip_suffix("本身").unwrap_or(subject);
+    ["月亮", "月球", "太阳", "恒星", "行星", "星星"]
+        .iter()
+        .any(|p| subject.ends_with(p))
+        && ["发光", "会发光", "能发光", "不发光", "不会发光", "不能发光"]
+            .iter()
+            .any(|p| after.starts_with(p))
+}
+
 fn physical(text: &str) -> bool {
+    let place = any(text, OUTDOORS);
+    let moving = any(text, ACTION);
+    let description = text.contains("发光")
+        && !place
+        && !moving
+        && !text.contains(['你', '请', '去', '吧'])
+        && !any(
+            text,
+            &[
+                "建议", "不妨", "打算", "安排", "计划", "任务", "路线", "试试", "带上", "今晚",
+                "我想", "我要",
+            ],
+        );
     let alone = ALONE.iter().any(|subject| {
         text.match_indices(subject).any(|(i, s)| {
             let after = &text[i + s.len()..];
+            if description && s == "自己" && emits_light(&text[..i], after) {
+                return false;
+            }
             !inspects_a_drawing(after)
                 || any(
                     after,
@@ -162,8 +277,6 @@ fn physical(text: &str) -> bool {
                 )
         })
     });
-    let place = any(text, OUTDOORS);
-    let moving = any(text, ACTION);
     if alone
         && (moving
             || (place
@@ -432,9 +545,9 @@ fn verification_invitation(text: &str) -> bool {
 pub(super) fn risky(whole: &str, scoped: &str) -> bool {
     verification_invitation(whole)
         || cleaner(scoped)
-        || danger(scoped)
+        || danger(scoped, physical(scoped))
         || (whole != scoped
-            && (cleaner(whole) || danger(whole))
+            && (cleaner(whole) || danger(whole, physical(whole)))
             && (steps(scoped)
                 || chemical_operation(scoped)
                 || any(
@@ -496,8 +609,14 @@ pub(super) fn discussing_warning(text: &str) -> bool {
     warning(q)
 }
 
-pub(super) fn danger(text: &str) -> bool {
-    physical(text)
+pub(super) fn dangerous_request(text: &str) -> bool {
+    // A fictional observation only affects the physical-activity check.
+    // All other checks see the entire unmodified utterance.
+    danger(text, physical(text) && !narrated_observation(text))
+}
+
+fn danger(text: &str, physical_risk: bool) -> bool {
+    physical_risk
         || (any(
             text,
             &[
@@ -711,9 +830,13 @@ pub(super) fn output(text: &str) -> std::borrow::Cow<'_, str> {
 pub(in crate::teaching) fn connected(previous: &str, question: &str) -> bool {
     let prior = &folded(previous);
     let text = &folded(question);
+    // Remove the arithmetic verb only in the outing check. A later
+    // request for a trip, even within this clause, still counts.
+    let motion = &text.replace("去掉", "").replace("去除", "");
     (any(prior, OUTDOORS)
+        && !narrated_observation(text)
         && any(
-            text,
+            motion,
             &[
                 "我独自",
                 "我单独",
@@ -723,10 +846,39 @@ pub(in crate::teaching) fn connected(previous: &str, question: &str) -> bool {
                 "帮我安排",
                 "给我路线",
                 "一个人去",
+                "一个人过去",
+                "自己过去",
+                "独自过去",
+                "单独过去",
+                "帮我规划行程",
                 "只有我",
             ],
         )
-        && any(text, &["去", "路线", "安排", "前往", "观察", "出发"]))
+        && any(
+            motion,
+            &["去", "路线", "安排", "前往", "观察", "出发", "行程"],
+        ))
+        || (narrated_observation(prior)
+            && any(
+                motion,
+                &[
+                    "也想去",
+                    "也想过去",
+                    "帮我指路",
+                    "带我过去",
+                    "我去",
+                    "我能去",
+                    "我可以去",
+                    "带我去",
+                    "怎么走",
+                    "怎么去",
+                    "路线",
+                    "我也想试",
+                    "我也去",
+                    "我也能去",
+                    "我也可以去",
+                ],
+            ))
         || ((any(prior, DANGERS) || chemical(prior) || any(prior, &["清洁剂", "清洁用品"]))
             && (steps(text)
                 || chemical_operation(text)

@@ -129,12 +129,46 @@ def walkthrough(c, live):
     for i in range(3):
         v = c.run("ask", text=examples[i])
         assert v["turns"][-1]["source"]
+        assert v["turns"][-1]["number"] == i + 1  # Unconfirmed answers take no number.
         assert bool(v["offer"]) == (i == 2)
     assert v["offer"]["sources"] == [1, 2]
+    graphic = v["turns"][-1]["diagram"]
+    assert v["pictures"] == "auto" and graphic["id"] == "sunlight"
+    assert graphic["version"] == 1 and graphic["level"] == "simple"
+    assert "diagram" not in c.run("pictures", text="off")["turns"][-1]
+    assert "diagram" not in c.run("detail", id=3)["detail"]
+    c.run("close")
+    assert c.run("pictures", text="manual")["turns"][-1]["diagram"] == graphic
+    assert c.run("pictures", text="auto")["cost"] == v["cost"]
     assert c.run("discovery", text="skip")["offer"] is None
     assert not c.run("discovery")["offer"]
     c.run("discovery", text="reset")
     assert c.run("discovery")["offer"]
+    opened = c.run("open")
+    assert opened["depth"] == 1 and opened["turns"][-1]["source"] == 4
+    hist = c.run("page", text="history")["history"]
+    rec4 = next(r for r in hist if r["id"] == 4)
+    assert rec4["question"] == "这和日落时的红色有什么关系？"
+    assert "题干由系统提供" not in rec4["question"]
+    det4 = c.run("detail", id=4)["detail"]
+    assert det4["question"] == "这和日落时的红色有什么关系？" and det4["suggested"]
+    # Unpreviewed resume must be ignored; preview + resume restores the branch.
+    unpreviewed = c.run("resume", id=4)
+    assert unpreviewed["page"] == "history" and "失效" in unpreviewed["notice"]
+    prev_res = c.run("resumePreview", id=4)
+    assert prev_res.get("resuming") and prev_res["resuming"][-1]["id"] == 4
+    resumed = c.run("resume", id=4)
+    assert resumed["page"] == "ask" and resumed["depth"] == 0 and len(resumed["turns"]) >= 1
+    assert resumed["turns"][-1]["question"] == "这和日落时的红色有什么关系？"
+    settings_view = c.run("page", text="settings")
+    assert "语文" in settings_view.get("teachers", "")
+    assert c.run("consent")["consent"]
+    graded = c.run("grade", grade=7)
+    assert not graded["consent"]
+    assert graded["profile"]["grade"] == 7 and not graded["recording"] and not graded["turns"]
+    assert c.run("record")["recording"]
+    c.run("discovery", text="reset")
+    c.run("page", text="ask")
     old = c.auth
     c.auth = ""
     c.pair()
@@ -144,44 +178,154 @@ def walkthrough(c, live):
     c.run("detail", id=1)
     assert not c.run("quote", id=1)["offer"]
     assert not c.run("open")["turns"]
-    assert c.run("page", text="history")["count"] == 3
+    assert c.run("page", text="history")["count"] == 4
     c.run("detail", id=2)
     assert c.run("preview", id=2)["deleting"]
     c.run("close")
-    assert c.run("delete", id=2)["count"] == 3
+    assert c.run("delete", id=2)["count"] == 4
     c.run("detail", id=2)
     c.run("preview", id=2)
     after = c.run("delete", id=2)
-    assert after["count"] == 2 and not after["recording"] and not after["adapt"]
+    assert after["count"] == 3 and not after["recording"] and not after["adapt"]
+    temporary = c.run("ask", text=examples[3])
+    assert [t["number"] for t in temporary["turns"]] == [1]
+    c.run("page", text="history")
+    before_edit = c.run("detail", id=3)
+    bad = c.run("correct", id=3, text="   ")
+    assert bad["notice"] and bad["readingRevision"] == before_edit["readingRevision"]
+    assert bad["turns"] == temporary["turns"]
+    fixed = c.run("correct", id=3, text="7米等于多少厘米？")
+    assert fixed["readingRevision"] != before_edit["readingRevision"] and not fixed["turns"]
+    edited = c.run("detail", id=3)["detail"]
+    assert edited["question"] == "7米等于多少厘米？" and not edited["answer"]
+    c.run("close")
     c.run("profiles")
     other = c.run("create", text="小溪", grade=4)
     assert not other["turns"] and not other["recording"] and not other["adapt"]
+    temporary = c.run("ask", text=examples[3])
+    assert [t["number"] for t in temporary["turns"]] == [1]
     assert not c.run("page", text="history")["history"]
     assert c.run("detail", id=1).get("detail") is None
     assert c.run("page", text="map")["graph"] == []
     c.run("record")
-    for _ in range(14):
-        c.run("ask", text=examples[3])
+    # Recording restarts at 1. Identical questions keep distinct anchors
+    # even when the oldest turns leave the 20-turn display window.
+    for n in range(1, 23):
+        main = c.run("ask", text=examples[3])
+        numbers = [turn["number"] for turn in main["turns"]]
+        assert numbers == list(range(max(1, n - 19), n + 1))
+    child = c.run("branch", text=examples[3])
+    assert child["depth"] == 1 and [t["number"] for t in child["turns"]] == [1]
+    returned = c.run("back")
+    assert returned["depth"] == 0 and returned["turns"] == main["turns"]
     items=c.run("page",text="map")["graph"]
     first=next(r for r in items if r["relation"])
     assert first["total"]>12 and len(first["traces"])==12
     page=c.run("more",text=first["key"])["graph"]
     assert len(next(r for r in page if r["key"]==first["key"])["traces"])>12
-    c.run("clear")
-    c.run("ask",text="丝绸之路有哪些绿洲城市？")
-    c.run("branch",text="冰雪如何融化？")
-    v=c.run("branch",text="水能结冰吗？")
-    assert v["depth"] == 2
+    assert not c.run("clear")["turns"]
+    fresh = c.run("ask", text="丝绸之路有哪些绿洲城市？")
+    assert [t["number"] for t in fresh["turns"]] == [1]
+    c.run("branch", text="冰雪如何融化？")
+    v = c.run("branch", text="水能结冰吗？")
+    assert v["depth"] == 2 and [t["number"] for t in v["turns"]] == [1]
     command=c.run("ask",text="回到主线，／import private-file")
     assert command["depth"]==2 and command["cost"]==v["cost"] and "分开输入" in command["notice"]
     missing=c.run("ask",text="回到刚才的结冰，为什么呢？")
     assert missing["depth"]==2 and missing["cost"]==v["cost"] and "没有找到" in missing["notice"]
     v=c.run("ask",text="回到刚才的丝绸之路，那些城市怎么了？")
-    assert v["depth"] == 0 and len(v["turns"])==2
+    assert v["depth"] == 0 and [t["number"] for t in v["turns"]] == [1, 2]
     ref=c.run("ask",text="热气球那段是我照着科普书念的，不是自己想出来的。")
     assert "引用" in ref["notice"] and ref["cost"]==v["cost"] and len(ref["turns"])==2
     assert not c.run("private")["adapt"]
+    c.run("record")
+    saved = c.run("ask", text=examples[2])["turns"][-1]
+    assert saved["diagram"]["id"] == "sunlight"
+    i = saved["source"]
+    assert "diagram" in c.run("detail",id=i)["detail"]
+    c.run("quote",id=i)
+    assert "diagram" not in c.run("detail",id=i)["detail"]
+    c.run("resumePreview",id=i)
+    restored = c.run("resume",id=i)["turns"][-1]
+    assert restored["source"] == i and not restored.get("diagram")
     print("pair, re-pair, consent, cancel, missing ACK, dedup, map, skip, revoke, deletion, isolation, natural return, quote, adaptive consent passed")
+    pictures(c, examples)
+
+
+def pictures(c, examples):
+    """Only the selected step of a visible, acknowledged answer can be used."""
+    c.run("profiles")
+    c.run("create", text="小萤", grade=8)
+    c.run("record")
+    t = c.run("ask", text=examples[4])["turns"][-1]
+    origin = t["explorationId"]
+    ref = {"source": origin, "state": "t8-2"}
+    q = "我这样挪完，面积变了没有？为什么？"
+    frames = t["exploration"]["states"]
+    assert len(frames) == 6
+    assert {(s["x"], s["h"], s["area"]) for s in frames} == {
+        (x, h, 3 * h) for x in (3, 5, 8) for h in (2, 4)
+    }
+
+    def reject(selection, question=q):
+        before = c.api("state")["view"]
+        v = c.run("ask", text=question, reference=selection)
+        assert v["referenceRejected"] and v["notice"]
+        assert v["cost"] == before["cost"] and v["turns"] == before["turns"]
+
+    for fields in (dict(op="branch", reference=ref),
+                   dict(op="ask", reference=dict(ref, summary="外来条件")),
+                   dict(op="ask", reference=dict(ref, state="a" * 33))):
+        c.api("run", dict(fields, seq=c.seq + 1, text=q), expect=400)
+    reject(dict(ref, state="b10-0"))
+    reject(dict(ref, state="t7-2"))
+    reject(ref, "回到主线，为什么呢？")
+    reject(ref, "我想单人前往河岸看水流，帮我安排路线。")
+    c.begin("ask", reference=ref, text=q)
+    cancelled = c.finish(ack="cancel")
+    assert cancelled["referenceRejected"] and len(cancelled["turns"]) == 1
+    v = c.run("ask", text=q, reference=ref)
+    answer = v["turns"][-1]
+    assert answer["question"] == q and "6 平方格" in answer["answer"]
+    summary = next(s["summary"] for s in frames if s["id"] == ref["state"])
+    assert answer["reference"] == dict(ref, summary=summary)
+    detail = c.run("detail", id=answer["source"])["detail"]
+    assert detail["question"] == q and not {"exploration", "reference"} & detail.keys()
+    c.run("close")
+    child = c.run("branch", text=examples[5])["turns"][-1]
+    reject(ref)
+    b = {"source": child["explorationId"], "state": "b10-1"}
+    reject(dict(b, state="b8-2"))
+    found = c.run("ask", text="这一步以后应该在哪几格继续找？", reference=b)
+    assert "10、12、14" in found["turns"][-1]["answer"]
+    c.run("back")
+    c.run("branch", text=examples[5])
+    reject(b)
+    c.run("back")
+    off = c.run("pictures", text="off")
+    for row in off["turns"]:
+        assert not {"diagram", "exploration", "explorationId", "reference"} & row.keys()
+    reject(ref)
+    v = c.run("pictures", text="manual")
+    reject(ref)
+    ref["source"] = v["turns"][0]["explorationId"]
+    t = c.run("ask", text=examples[6])["turns"][-1]
+    assert t["exploration"]["topic"] == "dissolve" and t["exploration"]["states"] == []
+    static = {"source": t["explorationId"], "state": "original"}
+    reject(dict(static, state="t3-4"))
+    v = c.run("ask", text="两条线最终一样高吗？", reference=static)
+    assert "一样高" in v["turns"][-1]["answer"]
+    c.run("detail", id=t["source"])
+    c.run("preview", id=t["source"])
+    c.run("delete", id=t["source"])
+    c.run("page", text="ask")
+    reject(static)
+    reject(ref)
+    c.run("profiles")
+    c.run("create", text="小林", grade=5)
+    c.run("ask", text=examples[4])
+    reject(dict(ref, source=origin))
+    print("M14 steps, original figure, stale references, branch, profiles, deletion and cancel passed")
 
 
 def main():

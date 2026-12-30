@@ -8,6 +8,7 @@ use crate::{
     provider::{Exchange, ModelError, ModelProvider},
     supervisor::{Done, Job, Supervisor},
     teaching::{self, TeachingError, TeachingPolicy},
+    visual::Reference,
 };
 use std::{
     future::pending,
@@ -31,6 +32,7 @@ struct Active {
     signal: CancellationToken,
     progress: watch::Sender<Progress>,
     question: String,
+    reference: Option<Arc<Reference>>,
     body: Option<String>,
 }
 impl Active {
@@ -48,7 +50,7 @@ struct Session {
     suppressions: crate::teachers::Suppressions,
     confirmed: Option<AnswerKey>,
     evicted: bool,
-    retry: Option<(AnswerKey, String)>,
+    retry: Option<(AnswerKey, String, Option<Arc<Reference>>)>,
     last_receipt: Option<(Receipt, Status)>,
 }
 
@@ -146,7 +148,8 @@ impl Actor {
             written,
         };
         if error.is_some_and(EngineError::allows_manual_retry) {
-            self.session.as_mut().expect("active session").retry = Some((a.key, a.question));
+            self.session.as_mut().expect("active session").retry =
+                Some((a.key, a.question, a.reference));
         }
         a.progress.send_modify(|p| p.record(status));
         status
@@ -229,6 +232,7 @@ impl Actor {
         question: &str,
         retry: Option<AnswerKey>,
         hint: Option<teaching::LessonHint>,
+        reference: Option<Arc<Reference>>,
     ) -> Result<Ticket> {
         if self.occupied() || self.supervisor.len() >= self.config.max_workers {
             return Err(EngineError::Busy);
@@ -240,15 +244,19 @@ impl Actor {
         let serial = format!("{}-{}", self.namespace, self.seq);
         let id = AttemptId(format!("{serial}-a"));
         let s = self.session(&session)?;
-        let (turn_id, text) = match retry {
-            None => (TurnId(format!("{serial}-t")), question.to_owned()),
+        let (turn_id, text, reference) = match retry {
+            None => (
+                TurnId(format!("{serial}-t")),
+                question.to_owned(),
+                reference.filter(|_| teaching::accepts_reference(question)),
+            ),
             Some(previous) => {
-                let (_, q) = s
+                let (_, q, reference) = s
                     .retry
                     .as_ref()
-                    .filter(|(k, _)| *k == previous)
+                    .filter(|(k, ..)| *k == previous)
                     .ok_or(EngineError::Stale)?;
-                (previous.turn, q.clone())
+                (previous.turn, q.clone(), reference.clone())
             }
         };
         let deadline = Instant::now() + self.config.turn_timeout;
@@ -260,8 +268,9 @@ impl Actor {
             return Err(EngineError::Unauthorized);
         }
         let position = s.trail.position(s.history.len());
-        let (request, panel, consultations) = catch_unwind(AssertUnwindSafe(|| {
-            let mut request = self.policy.prepare(
+        let visual_grade = s.student.grade;
+        let (request, panel, consultations, visual_cue) = catch_unwind(AssertUnwindSafe(|| {
+            let mut request = self.policy.prepare_with_reference(
                 &*self.model,
                 id.clone(),
                 teaching::TeachingInput {
@@ -270,18 +279,19 @@ impl Actor {
                     question: &text,
                     max_output_tokens: self.config.output_tokens,
                 },
+                reference.as_deref(),
             )?;
             let (mut panel, consultations) = crate::supervisor::panel::arrange(
                 &*self.model,
                 &mut request,
                 position.mode,
+                s.student.grade,
                 self.config.max_workers - self.supervisor.len(),
+                reference.as_deref(),
             );
             s.suppressions.apply(&mut panel.plan);
-            if let Some(hint) = hint {
-                hint.apply(&*self.model, &mut request);
-            }
-            Ok::<_, TeachingError>((request, panel, consultations))
+            let cue = hint.and_then(|h| h.apply(&*self.model, &mut request, reference.as_deref()));
+            Ok::<_, TeachingError>((request, panel, consultations, cue))
         }))
         .map_err(|_| {
             self.supervisor.failures += 1;
@@ -304,10 +314,11 @@ impl Actor {
             signal: signal.clone(),
             progress,
             question: text,
+            reference,
             body: None,
         };
         current.transition(Phase::Preparing);
-        let prior_hint = !request.history.is_empty();
+        let prior_hint = current.reference.is_some() || !request.history.is_empty();
         self.supervisor.start(
             Job {
                 key: key.clone(),
@@ -325,6 +336,8 @@ impl Actor {
         self.active = Some(current);
         let (education, task) = self.policy.versions();
         Ok(Ticket {
+            visual_grade,
+            visual_cue,
             panel,
             prior_hint,
             task: TaskId(format!("{}-explain", key.turn)),
@@ -346,7 +359,9 @@ impl Actor {
         match done.result {
             Ok(text) => {
                 a.transition(Phase::Reviewing);
-                let result = self.policy.review(&text).map(|_| text);
+                let result =
+                    self.policy
+                        .review_with_reference(&a.question, a.reference.as_deref(), text);
                 self.review_finished(done.key, result);
             }
             Err(err) => {
@@ -535,12 +550,17 @@ impl Actor {
                 });
                 let _ = reply.send(result);
             }
-            Command::Ask(session, message, retry, hint, reply) => {
+            Command::Ask(session, message, retry, hint, reference, reply) => {
                 if reply.is_closed() {
                     return;
                 }
-                let result =
-                    self.start(session, message.as_text().unwrap_or_default(), retry, hint);
+                let result = self.start(
+                    session,
+                    message.as_text().unwrap_or_default(),
+                    retry,
+                    hint,
+                    reference,
+                );
                 if let Err(Ok(ticket)) = reply.send(result) {
                     ticket.cancel();
                 }

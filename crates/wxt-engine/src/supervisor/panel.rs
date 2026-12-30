@@ -63,7 +63,9 @@ pub(crate) fn arrange(
     model: &dyn ModelProvider,
     request: &mut ModelRequest,
     mode: Mode,
+    grade: u8,
     available: usize,
+    picture: Option<&crate::visual::Reference>,
 ) -> (Panel, Vec<ModelRequest>) {
     let mut panel = Panel {
         mode,
@@ -72,7 +74,14 @@ pub(crate) fn arrange(
     if mode == Mode::Solo {
         return (panel, vec![]);
     }
-    let plan = teachers::plan(&request.question, &request.history);
+    let plan = teachers::plan_with_picture(&request.question, &request.history, picture);
+    // Do not inject worked facts or pay other guides to solve a problem
+    // the student explicitly wants to work through independently.
+    let guidance = crate::teaching::guidance::Guidance::for_turn(&request.question);
+    if guidance.hint {
+        panel.plan = plan;
+        return (panel, vec![]);
+    }
     let mut consultations = vec![];
     if plan.guides.len() > 1 {
         let candidates = &plan.guides[..plan.guides.len().min(3)];
@@ -150,6 +159,24 @@ pub(crate) fn arrange(
         // Reserve room for the worst case before budget admission. If no
         // opinion is affordable, this conservative notice stays accurate.
         request.system.push_str(&panel.notice(0));
+    }
+    // Only the lead needs the subject-specific teaching method.
+    if !guidance.quiet() {
+        let base = request.system.len();
+        let depth = crate::teaching::depth::Depth::for_turn(grade, &request.question);
+        for guide in plan.guides.iter().take(3) {
+            let method = depth.method(guide.subject());
+            if !method.is_empty() && !request.system[base..].contains(method) {
+                request.system.push_str(&format!(
+                    "\n{}部分可参考的讲法（本轮要求优先）：{}",
+                    guide.subject(),
+                    method
+                ));
+            }
+        }
+        if !fits(model, request) {
+            request.system.truncate(base);
+        }
     }
     if !fits(model, request) {
         request.system.truncate(original);

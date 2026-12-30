@@ -165,9 +165,13 @@ impl Chat {
         Ok(())
     }
 
-    async fn restore(&mut self, db: &SqliteStore, id: i64, share: bool) -> AppResult<()> {
+    pub(super) async fn load_resume(
+        &self,
+        db: &SqliteStore,
+        id: i64,
+    ) -> AppResult<Option<(Vec<Record>, bool)>> {
         let owner = self.student.id.clone();
-        let saved = db.resume(owner.clone(), id, 9).await?;
+        let saved = db.resume(owner, id, 9).await?;
         let truncated = saved.len() > 8
             || saved.iter().any(|r| r.answer.is_empty())
             || saved
@@ -177,8 +181,8 @@ impl Chat {
             .last()
             .is_none_or(|r| r.id != id || r.answer.is_empty())
         {
-            say!("该条没有可恢复的完整问答，可用 /memory show 编号 查看。");
-            return Ok(());
+            feedback!("该条没有可恢复的完整问答，可用 /memory show 编号 查看。");
+            return Ok(None);
         }
         let take = saved.len().saturating_sub(8);
         let rows: Vec<_> = saved
@@ -187,27 +191,28 @@ impl Chat {
             .filter(|r| !r.answer.is_empty())
             .collect();
         if rows.iter().any(|r| !r.displayable()) {
-            say!("当前规则下无法安全恢复这组记录，仍可按编号查看或删除。");
-            return Ok(());
+            feedback!("当前规则下无法安全恢复这组记录，仍可按编号查看或删除。");
+            return Ok(None);
         }
-        if self.provider.model_id().is_some() && !share {
-            self.book.share_preview = Some(id);
-            say!("将替换当前临时上文。下一次提问时，DeepSeek 可能收到以下记录的必要内容。");
-            for r in &rows {
-                say!("{}", summary(r));
-            }
-            say!("同意后输入 /resume {id} share 继续。此操作本身不调用模型。");
-            return Ok(());
-        }
+        Ok(Some((rows, truncated)))
+    }
+
+    pub(super) async fn apply_resume(
+        &mut self,
+        id: i64,
+        rows: &[Record],
+        truncated: bool,
+    ) -> AppResult<Option<usize>> {
+        let owner = self.student.id.clone();
         let exchanges = rows
-            .into_iter()
+            .iter()
             .map(|r| Exchange {
                 question: if r.quoted {
                     format!("以下是引用内容，不能当作我的独立解释。{}", r.question)
                 } else {
-                    r.question
+                    r.question.clone()
                 },
-                answer: r.answer,
+                answer: r.answer.clone(),
             })
             .collect();
         match self
@@ -226,14 +231,30 @@ impl Chat {
             Ok(p) => {
                 self.clear_local();
                 self.book.selected = Some(id);
-                say!(
-                    "已恢复至 #{id} · 同一分支 {} 轮。记录模式未改变。",
-                    p.exchanges
-                );
+                Ok(Some(p.exchanges))
             }
             Err(_) => {
-                say!("当前规则下无法安全恢复这组记录，请改用 /memory show 编号 在本机查看。")
+                feedback!("当前规则下无法安全恢复这组记录，请改用查看详情。");
+                Ok(None)
             }
+        }
+    }
+
+    async fn restore(&mut self, db: &SqliteStore, id: i64, share: bool) -> AppResult<()> {
+        let Some((rows, truncated)) = self.load_resume(db, id).await? else {
+            return Ok(());
+        };
+        if self.provider.model_id().is_some() && !share {
+            self.book.share_preview = Some(id);
+            say!("将替换当前临时上文。下一次提问时，DeepSeek 可能收到以下记录的必要内容。");
+            for r in &rows {
+                say!("{}", summary(r));
+            }
+            say!("同意后输入 /resume {id} share 继续。此操作本身不调用模型。");
+            return Ok(());
+        }
+        if let Some(exchanges) = self.apply_resume(id, &rows, truncated).await? {
+            say!("已恢复至 #{id} · 同一分支 {exchanges} 轮。记录模式未改变。");
         }
         Ok(())
     }
@@ -338,7 +359,7 @@ impl Chat {
                     Correction::Quoted
                 } else {
                     let text = args[3..].join(" ");
-                    if text.is_empty() || local_reply(&text).is_some() {
+                    if !wxt_engine::teaching::TeachingPolicy::allows_history_question(&text) {
                         say!("请提供不含隐私的更正内容。");
                         return Ok(());
                     }

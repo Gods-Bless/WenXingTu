@@ -6,7 +6,9 @@
 mod catalog;
 mod discovery;
 pub use catalog::{Definition, Member, definition, definition_at};
-pub use discovery::{Opportunity, Trigger, allow_extension, discover, is_current};
+pub use discovery::{
+    Opportunity, Trigger, allow_extension, discover, display_question, is_current,
+};
 
 /// Provider-facing prefix of generated discovery prompts. They are never
 /// treated as a student statement, even when the student chose to open one.

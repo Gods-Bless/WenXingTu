@@ -560,3 +560,29 @@ async fn shared_offline_engine_keeps_preferences_for_reset_but_not_another_stude
         assert!(requests[1].history.is_empty());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn one_clue_keeps_the_attempt_independent_in_every_team_mode() {
+    for mode in [Mode::Solo, Mode::Joint, Mode::Consult, Mode::Review] {
+        let provider = Arc::new(Faculty::default());
+        let (e, s, _db) = start(provider.clone(), mode, 10).await;
+        let q = format!("{MIXED}我觉得自己很笨，只给我一条提示。");
+        let t = answer(&e, &s, &q).await;
+        assert!(t.panel.advisers.is_empty());
+        assert!(t.panel.plan.suggestion().is_none());
+        if mode != Mode::Solo {
+            assert!(!t.panel.plan.allows_link("从蓝天想到晚霞"));
+        }
+        {
+            let calls = provider.seen.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            let system = &calls[0].system;
+            assert!(system.contains("消除自责"));
+            assert!(system.contains("一个简短的启发式问题"));
+            assert!(!system.contains("隐去昵称"));
+            assert!(!system.contains(MIXED));
+            assert!(!system.contains("诗人、明月"));
+        }
+        e.shutdown().await.unwrap();
+    }
+}

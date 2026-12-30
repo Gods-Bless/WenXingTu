@@ -104,7 +104,7 @@ pub(crate) fn declined(text: &str, topic: &str) -> bool {
         ]
         .iter()
         .any(|prefix| before.ends_with(prefix))
-            || starts(after, "先跳过|先不看|先不讲|先别讲|先不聊|就算了|先放一放")
+            || starts(after, "先跳过|先不看|先不讲|先别讲|先不聊|就算了|先放一放|没兴趣|没啥兴趣|不感兴趣|不太感兴趣")
     })
 }
 
@@ -113,6 +113,7 @@ fn scope(text: &str) -> Vec<Teacher> {
     let mut only = Vec::new();
     for teacher in FACULTY {
         if declined(text, teacher.subject)
+            || teacher == ENGINEERING && declined(text, "机器人")
             || teacher == MATH
                 && ["面积平方", "相似三角形", "平方关系"]
                     .iter()
@@ -134,6 +135,33 @@ fn scope(text: &str) -> Vec<Teacher> {
     }
     if any(text, "不讲诗意|跳过诗意|不分析诗句") {
         skipped.push(LANGUAGE);
+    }
+    // A restriction on one sub-question must not silence a second one.
+    if ["只讲诗意", "只谈诗意", "只分析诗意", "只聊修辞", "只讲修辞"]
+        .iter()
+        .any(|cue| {
+            text.match_indices(cue).any(|(i, _)| {
+                let before = &text[..i];
+                ![
+                    "不要",
+                    "不用",
+                    "不能",
+                    "不必",
+                    "别",
+                    "不",
+                    "第一部分",
+                    "第一问",
+                    "先",
+                ]
+                .iter()
+                .any(|p| before.ends_with(p))
+                    && text[i + cue.len()..]
+                        .trim_matches(['。', '？', '！', '?', '!', ' ', '吧', '就', '好', '了'])
+                        .is_empty()
+            })
+        })
+    {
+        only.push(LANGUAGE);
     }
     FACULTY
         .into_iter()
@@ -185,6 +213,44 @@ fn sunlight_distance(s: &str) -> bool {
         && any(s, "距离|远一倍|远两倍|远了|远些|变远|近一半|靠近")
         && any(s, "阳光|光强|太阳光|辐照|接受的能量|收到的能量")
         && any(s, "倍|一半|减少|变强|变弱|多少|强度|四分之一")
+}
+
+// The area available for exchange or contact can explain a process without
+// requiring geometry. Keep an explicit calculation or a separate area task.
+fn area_task(s: &str) -> bool {
+    s.contains("面积")
+        && !declined(s, "面积")
+        && s.split(['，', ',', '。']).any(|clause| {
+            if !clause.contains("面积") {
+                return false;
+            }
+            let functional = any(
+                clause,
+                "接触面积|交换面积|吸收面积|散热面积|受力面积|受压面积",
+            ) || any(clause, "增大|增加|扩大|减小")
+                && any(clause, "肺泡|绒毛|鳃丝|根毛");
+            !functional || any(clause, "求|计算|算出|怎么算|是多少|有多大|几倍|平方|公式")
+        })
+}
+
+// A speed definition may be part of the student's reasoning. Keep unrelated
+// arithmetic in the same question eligible for its own guide.
+fn arithmetic(s: &str) -> bool {
+    let numbers = s.chars().any(|c| c.is_ascii_digit());
+    let speed = any(s, "速度|速率|时速") && any(s, "时间|用时");
+    s.match_indices("除以")
+        .chain(s.match_indices(['+', '×', '÷', '=']).filter(|_| numbers))
+        .any(|(i, op)| {
+            let left = s[..i].trim_end();
+            !(speed
+                && match op {
+                    "除以" | "÷" => ["路程", "距离", "位移", "里程"]
+                        .iter()
+                        .any(|x| left.ends_with(x)),
+                    "=" => ["速度", "速率", "时速"].iter().any(|x| left.ends_with(x)),
+                    _ => false,
+                })
+        })
 }
 
 fn ordered(s: &str) -> [Teacher; FACULTY.len()] {
@@ -254,26 +320,146 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
                         "光路|穿过大气|穿越大气|穿过空气|经过空气|经过更多空气|斜着穿|斜穿|光程|太阳偏红|太阳变红|偏红的太阳|直射光|散射光",
                     ))
                 || (has("日落|落日|太阳落山|夕阳") && has("偏红|变红|红色|发红|呈红")));
-    let optics = daylight
+    let reflection = has("倒影|水中的像|水面上的像|映在水里")
+        && has("波纹|水面|波浪|涟漪|起伏|水里|镜子|影子")
+        && has("为什么|原理|如何|怎么|一样吗|区别|成因|形成|变化")
+        && !has("修辞手法|象征什么|比喻什么|什么意象");
+    let optics = reflection
+        || daylight
         || has(
             "影子|人影|影长|影子的长|光源|光的传播|手影|光线|反射|折射|散射|射入|遮光|月光|两盏灯|兩盞燈|投影|shadow|refraction|reflection",
         );
     let light_task = !declined(s, "光学")
-        && has(
-            "照出|投出|怎么形成|如何形成|怎样形成|成因|为什么会有影|为什么能有影|光学|物理原理|折射|光源|遮挡|光线怎么|反射定律|如何出现|月光能|月光真|能留下|照出来|地上出现",
-        );
+        && (reflection
+            || has(
+                "照出|投出|怎么形成|如何形成|怎样形成|成因|为什么会有影|为什么能有影|光学|物理原理|折射|光源|遮挡|光线怎么|反射定律|如何出现|月光能|月光真|能留下|照出来|地上出现",
+            ));
     let comparison = has(
         "长度比|相似三角形|用比例|求比例|成比例|正比例|反比例|成正比|成反比|百分比|百分之|比值|比率|比例尺|倍数|变化率|百分数|推导公式|percent|ratio of",
     ) || (has("求|算|是多少|怎么比") && has("的比例"))
         || (has("影长|人影|杆影") && has("杆高|身高|物高") && has("算|计算|推断|估计|多长"));
+    // A passage may describe a real phenomenon while the task is to
+    // compare two readings of the sentence. Other questions have their own unit.
+    let wording_change = has("删去|删掉|去掉|省略|换成|改成|替换")
+        && has("读起来|念起来|语气|句意|表达效果|这句话的意思")
+        && has("不同|一样|区别|变化|改变|影响|差别|差异");
+    let reading = has("这段文字|文章|故事|句子|这句话|用词|对话|描写|结尾|开头|前文|下文")
+        && has("表达效果|表达作用|这样写有什么|这样写有何|照应|呼应|这样写的好处");
+    let literal = !verse
+        && !wording_change
+        && !reading
+        && !has("修辞|比喻|象征|拟人|造句|童话|续写|词义|字义");
     // A pupil may describe the phenomenon before knowing its scientific term.
     // Pair the observed change with the object to avoid routing every mention.
     match t {
+        LANGUAGE if reading => Some("联系前后文理解表达效果"),
+        MATH if literal
+            && has("平均每小时|平均每分钟|平均一小时|平均一分钟")
+            && has("往返|来回|去程|回程|返程|原路|全程|两段")
+            && has("每小时|每分钟")
+            && has("千米|公里|米")
+            && has("走|跑|行驶|骑|行了|开了") =>
+        {
+            Some("分段行程中总路程与总时间的比")
+        }
+        HISTORY
+            if literal
+                && has("古时|从前|过去|古代|当年|旧时|朝代|那时|清代|明代")
+                && has("运河|港口|水路|陆路|铁路|商路|码头|驿道")
+                && has("生意|兴旺|冷清|繁荣|衰落|贸易|商业|兴衰")
+                && has("影响|改变|为何|为什么|怎么|原因|关系") =>
+        {
+            Some("交通变化与市镇兴衰")
+        }
+        MATH if literal
+            && has(
+                "单价|每件|每张|每本|每份|每个|每次|每人|每小时|每分钟|每公里|每千米|每天|每月|按次|按件",
+            )
+            && has("元|块钱|收费|费用|总价|单价|价格")
+            && has("便宜|划算|合算|省钱|更省|同价|一样贵|费用最低|总价最低|最少花")
+            && has("至少|至多|最少|最多|多少|几次|几件|几张|几个|几本|几天|几人|几公里") =>
+        {
+            Some("比较计费方式与数量限制")
+        }
+        PHYSICS
+            if literal
+                && (has("平均速度|平均速率|平均时速")
+                    && has(
+                        "路程|位移|往返|来回|去程|回程|返程|原路|全程|两段|千米/时|公里/小时|米/秒|km/h|m/s",
+                    )
+                    || has("速度|速率|时速")
+                        && has("路程|位移")
+                        && has("时间|用时")
+                        && has("除以|÷")) =>
+        {
+            Some("分段运动中的路程、时间与平均速度")
+        }
+        BIOLOGY
+            if literal
+                && has("肺泡|小肠|肠绒毛|毛细血管|鳃丝|根毛")
+                && has("吸收|交换|扩散|运输|氧气|血流|结构|壁薄|壁很薄") =>
+        {
+            Some("物质交换的途径与结构功能")
+        }
         LANGUAGE
-            if has("读起来|念起来") && has("感觉|效果|节奏|韵律")
+            if wording_change
+                || has("读起来|念起来") && has("感觉|效果|节奏|韵律")
                 || has("连着写|连用|反复用") && has("数字|数词|词语") =>
         {
             Some("用词、节奏与阅读感受")
+        }
+        PHYSICS
+            if literal
+                && has("车厢|车内|车里|车顶|公交车|汽车|列车|火车|高铁|地铁|船舱")
+                && has("加速|减速|刹车|急停|起步|启动|匀速|转弯")
+                && (has("掉下|掉落|脱离|下落|松手|放手|抛起|抛出|跳起|水滴|小球")
+                    && has("落点|落在|落到|落哪|偏向|偏到")
+                    || has("前倾|后仰|向前倒|往前倒|向后倒|往后倒|倒向哪")) =>
+        {
+            Some("车船运动与物体的相对位置")
+        }
+        BIOLOGY
+            if literal
+                && has("树木|大树|小树|树干|树苗|幼苗|枝干|盆栽")
+                && has("长大|长高|长成|增重|变重|长粗|变粗|长出|生长")
+                && has("重量|质量|木头|木材|物质|养分|土壤|泥土|树干")
+                && has("从哪里来|从哪儿来|从哪来|哪里来的|哪儿来的|哪来的|来自|来源|靠什么") =>
+        {
+            Some("生长时增加的物质从哪里来")
+        }
+        GEOGRAPHY
+            if literal
+                && has("海边|海岸|海面|海上|沿海|海风|陆风|湖边|湖面|湖岸")
+                && has("白天|夜里|夜晚|晚上|夜间|日间|昼夜|早晚|日夜")
+                && has("风向|风从|风往|风是从|吹向|吹往|往岸上吹|往海上吹")
+                && has("为什么|为何|怎么吹|怎么变|怎么会|原因|原理|哪边|哪个方向|从哪") =>
+        {
+            Some("水陆温差与昼夜风向变化")
+        }
+        HISTORY
+            if literal
+                && has(
+                    "县志|地方志|府志|村志|族谱|家谱|碑文|碑刻|旧档案|史书|旧报纸|老报纸|老账本",
+                )
+                && has("记载|记录|记述|记为|记着|记的|说法|证据")
+                && has(
+                    "矛盾|冲突|印证|互证|可信|可靠|一致|同时为真|都是真的|采信|证明|核实|核对",
+                ) =>
+        {
+            Some("比较记载的范围与可信程度")
+        }
+        ENGINEERING
+            if literal
+                && !era
+                && has("网站|平台|网页|服务器|系统|数据库|应用")
+                && has("预约|预订|订座|订票|下单|买票|抢票|抢购|选座|售票|库存|报名|扣款|付款")
+                && (has("重复|超卖|扣两次|扣了两次")
+                    || has("同时|并发")
+                        && has("同一|同个|相同|最后一|唯一")
+                        && has("成功|冲突|占用|只能|只给|只卖|抢到"))
+                && has("避免|防止|杜绝|只能|不重复|不超卖|不让|如何防|怎么防|怎样防") =>
+        {
+            Some("多次请求下的资源分配和重复处理")
         }
         HISTORY
             if has("水能载舟|水能覆舟|亦能覆舟|亦可覆舟")
@@ -289,6 +475,71 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
                 && has("多大|大小|变大|变小|变亮|样子|尺寸|更大|更小|看着大|视直径") =>
         {
             Some("从不同地点观测天体的视大小")
+        }
+        LANGUAGE if has("童话|剧本|小说|故事") && has("台词|对白|说的话|写一句|编一句|续写") => {
+            Some("人物语气与创意表达")
+        }
+        ASTRONOMY
+            if has("童话|剧本|小说|故事")
+                && has("台词|对白|说的话|写一句|编一句|续写")
+                && !has("科学上|现实中") =>
+        {
+            None
+        }
+        PHYSICS if !verse && has("闪电|电光") && has("雷声|打雷|听到雷") => {
+            Some("声与光的传播时间")
+        }
+        GEOGRAPHY if has("迎风坡|背风坡|地形雨") && has("雨|气温|降水|空气") => {
+            Some("地形对降水的影响")
+        }
+        PHYSICS if has("迎风坡|背风坡|地形雨") && has("气压|物理|膨胀|凝结|降温") => {
+            Some("空气升降中的压强和温度变化")
+        }
+        BIOLOGY
+            if !verse
+                && has("猫|动物")
+                && has("胡须|胡子|触须")
+                && has("感觉|知道|碰到|感知|作用") =>
+        {
+            Some("触觉感受和信号传递")
+        }
+        MATH if has("每页|一页|每车|每箱|每排")
+            && has("最多|排满|装满|放满")
+            && has("几页|几格|几排|几辆|几箱|还剩|空几") =>
+        {
+            Some("分组容量与余数")
+        }
+        MATH if has("小数|比大小|比较大小")
+            && (has("位值|十分位|百分位")
+                || s.contains('.') && s.chars().any(|c| c.is_ascii_digit())) =>
+        {
+            Some("小数的位值与比较")
+        }
+        ENGINEERING if has("python|程序|编程|代码") && has("下标|索引|越界|列表|数组|[") => {
+            Some("程序中的数据访问与索引")
+        }
+        MATH if has("python|程序|编程|代码") && has("索引|下标|[") && !has("数学|方程|概率") => {
+            None
+        }
+        MATH if has("平均身高|平均体重|平均分|平均成绩|人均")
+            && has("全队|全班|合并|总体|两组|人数") =>
+        {
+            Some("分组平均与人数的关系")
+        }
+        MATH if has("鸡兔同笼|鸡和兔") && has("脚|腿|头") => Some("数量关系与假设"),
+        MATH if has("正整数|乘积|的积") && has("倍数|整除") => Some("倍数和因数的关系"),
+        PHYSICS if has("弦长|琴弦|吉他弦") && has("频率|八度|音高") => {
+            Some("弦振动与音高")
+        }
+        PHYSICS if has("红光|蓝光|绿光|单色光") && has("照射|只打|幕布|布料|彩纸") => {
+            Some("光的叠加与选择性反射")
+        }
+        LANGUAGE
+            if has("童话|故事|小说")
+                && (has("编个|讲个|想听|写个|开口")
+                    || has("结尾|开头") && has("写|改|编|讲|怎样|怎么|为什么|什么|如何|哪")) =>
+        {
+            Some("故事情节与角色表达")
         }
         ASTRONOMY if sunlight_distance(s) => Some("日地距离与接收到的太阳辐射"),
         PHYSICS if sunlight_distance(s) => Some("同一光源的光照强度随距离如何变化"),
@@ -307,6 +558,24 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
                 && !has("诗意|比喻|象征|成语|谚语|修辞|造句") =>
         {
             Some("船的稳定性与倾覆条件")
+        }
+        PHYSICS
+            if !verse
+                && (has("摸起来|摸上去|手感|摸着|碰起来|手摸")
+                    && has("温度|同温|发凉|更凉|更冷|冰凉|烫手")
+                    || has("衣服|毛衣|被子|棉被|羽绒服|棉衣|保温杯")
+                        && has("散热|保温|保暖|热量|发热|暖和"))
+                && !has("比喻|修辞|拟人|造句") =>
+        {
+            Some("温度、触感与传热的区别")
+        }
+        PHYSICS
+            if has("远近|越远|离得远|离得近|离眼睛|距离")
+                && has("看起来|看上去|看到的|显得")
+                && has("大小|变小|变大|越小|越大")
+                && !has("天体|地球|行星|太阳|月亮|月球|日落|夕阳|星星") =>
+        {
+            Some("距离与物体的视角")
         }
         PHYSICS if daylight => Some("区分太阳光的成分、传播路径和散射条件"),
         ASTRONOMY if daylight && !has("日落时间|几点|太阳位置|月相|公转|自转") => {
@@ -343,7 +612,7 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
             if !verse
                 && has("鲸|海豚|蝙蝠|企鹅|鲨鱼|海豹")
                 && has(
-                    "分类|属于|算不算|是哪一类|是什么类|是鱼|不是鱼|鱼类|哺乳|用肺|用鳃|胎生|卵生|是鸟",
+                    "分类|属于|算不算|是哪一类|是什么类|是鱼|不是鱼|鱼类|哺乳|用肺|用鳃|胎生|卵生|是鸟|鸟那|鸟的|鸟一类|会飞",
                 )
                 && !has("比喻|修辞|象征|寓意|童话|儿歌") =>
         {
@@ -400,6 +669,12 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
             Some("文字表示与显示机制")
         }
         LANGUAGE
+            if has("测量|实测|真实长度|真有那么|实际长度")
+                && has("千尺|万丈|千丈|诗中|诗句|诗里") =>
+        {
+            Some("文学描写与实测依据")
+        }
+        LANGUAGE
             if has("白发三千丈|白髮三千丈|疑是银河|飞流直下|危楼高百尺|古句|夸张|拟物|用典")
                 && !history_task =>
         {
@@ -452,7 +727,7 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
                     "月亮|月儿|太阳|星空|星辰|北极星|金星|水星|火星|木星|土星|天王星|海王星|北斗七星",
                 )
                 && has(
-                    "看见|看不见|看到|看得见|出现|白天|傍晚|升起|落下|东边|西边|晨星|夜空|亮度|方位|绕着",
+                    "看见|看不见|看到|看得见|出现|还挂着|太阳都出来|白天|傍晚|升起|落下|东边|西边|晨星|夜空|亮度|方位|绕着",
                 ) =>
         {
             Some("天体位置与可见时间")
@@ -526,18 +801,28 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
         {
             Some("物理量及其变化规律")
         }
+        MATH if has("几分之几|占几成|占多少|还剩原来|还剩下原来")
+            && has("一半|剩下|几分之几|总数|原来|分成|用掉|用去")
+            && !has("诗意|修辞|比喻") =>
+        {
+            Some("分清每次取的是哪个整体的一部分")
+        }
+        MATH if has("随机抽|随机摸|摸到|抽到|抽中|摸中")
+            && has("几分之几|可能性有多大|机会多大|几成|几率|可能性是多少") =>
+        {
+            Some("等可能结果与样本总数")
+        }
         MATH if comparison => Some("数量关系与比例"),
         MATH if !structure
             && (has(
                 "三角形|圆周率|正方形|勾股|梯形|直径|半径|平行四边形|几何|体积公式|周长|geometry|triangle",
-            ) || s.contains("面积") && !declined(s, "面积")) =>
+            ) || area_task(s)) =>
         {
             Some("几何关系与推导")
         }
         MATH if has(
-            "分数|分子分母|分母|分之一|分之二|小数|等式|方程|函数|质数|素数|奇数|偶数|因数|加法|减法|乘法|除法|除以|有理数|负数|平方根|数列|代数|概率|统计图|平均数|中位数|二进制|fraction|equation|probability",
-        ) || (s.chars().any(|c| c.is_ascii_digit())
-            && s.contains(['+', '×', '÷', '='])) =>
+            "分数|分子分母|分母|分之一|分之二|小数|等式|方程|函数|质数|素数|奇数|偶数|因数|加法|减法|乘法|除法|有理数|负数|平方根|数列|代数|概率|统计图|平均数|中位数|二进制|fraction|equation|probability",
+        ) || arithmetic(s) =>
         {
             Some("运算与推理")
         }
@@ -574,6 +859,11 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
             Some("天体运动与观察视角")
         }
         HISTORY
+            if has("原始测量记录|历史记载|史书记录") && has("证明|能查|当时|当年|出自|出处") =>
+        {
+            Some("材料能支持什么历史判断")
+        }
+        HISTORY
             if history_task
                 || (!verse
                     && (era
@@ -608,7 +898,7 @@ fn continuing(s: &str) -> bool {
         && (refers_back(s)
             || starts(
                 s,
-                "换个比方|换种|再说|再解释|再讲|我还是|为什么呢|没明白|简单点|说简单|第三位|第三个|更正|why?|why？",
+                "支线里换成|换成|把条件换|改成|把原来|那换|换个比方|换种|再说|再解释|再讲|我还是|为什么呢|没明白|简单点|说简单|第三位|第三个|更正|why?|why？",
             ))
 }
 
@@ -631,12 +921,13 @@ fn prior(history: &[Exchange]) -> Option<Teacher> {
     None
 }
 
-pub(super) fn select(question: &str, history: &[Exchange]) -> Plan {
+pub(super) fn select(question: &str, history: &[Exchange], picture: Option<Teacher>) -> Plan {
     let mut plan = Plan::default();
     if question.is_empty() || question.len() > 64 * 1024 || local_reply(question).is_some() {
         return plan;
     }
     let full = question.to_ascii_lowercase();
+    plan.quiet = crate::teaching::guidance::Guidance::for_turn(&full).quiet();
     let skipped = scope(&full);
     let mut overflow = Vec::new();
     let parts = units(&full);
@@ -680,17 +971,21 @@ pub(super) fn select(question: &str, history: &[Exchange]) -> Plan {
     }
     if plan.guides.is_empty()
         && !encouragement(&full)
-        && continuing(&full)
-        && let Some(t) = prior(history)
+        && (picture.is_some() || continuing(&full))
+        && let Some(t) = picture.or_else(|| prior(history))
         && !skipped.contains(&t)
     {
         plan.guides.push(Guide {
             teacher: t,
             indices: vec![0],
-            reason: "承接本分支最近的提问",
+            reason: if picture.is_some() {
+                "承接本轮选中的图解"
+            } else {
+                "承接本分支最近的提问"
+            },
         });
     }
-    if !plan.guides.is_empty() && !encouragement(&full) && skipped.is_empty() {
+    if !plan.quiet && !plan.guides.is_empty() && !encouragement(&full) && skipped.is_empty() {
         plan.suggestion = detour::suggestion(&full);
     }
     detour::record_declines(&mut plan.declined_topics, question);
