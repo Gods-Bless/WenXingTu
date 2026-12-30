@@ -1,5 +1,5 @@
 //! One reviewed classroom geometry case. An angular midpoint is not a date.
-//! USNO, illuminated disk fraction, https://aa.usno.navy.mil/downloads/reports/Tayloretal2011.pdf#page=16
+//! [USNO, illuminated disk fraction](https://aa.usno.navy.mil/downloads/reports/Tayloretal2011.pdf#page=16)
 use super::{depth::Depth, guidance::Guidance};
 
 pub(super) fn constraint(q: &str, depth: Depth, guidance: Guidance) -> Option<&'static str> {
