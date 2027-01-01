@@ -1,0 +1,5 @@
+// Build the appropriate archive with tools/mobile.py before invoking Xcode.
+OTHER_LDFLAGS = $(inherited) -force_load "$(PROJECT_DIR)/Native/$(PLATFORM_NAME)/libwxt_mobile.a" -Wl,-u,_wxt_call -Wl,-u,_wxt_free -Wl,-export_dynamic -framework Security -framework SystemConfiguration -lc++ -lz -liconv -lresolv
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64
+// DynamicLibrary.process() looks up these global C symbols by name.
+STRIP_STYLE = non-global

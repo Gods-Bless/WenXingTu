@@ -64,6 +64,7 @@ pub enum ModelError {
     Refused,
     Failed,
     InvalidRequest,
+    ModelNotFound,
     Protocol,
     TooLarge,
 }
@@ -77,6 +78,17 @@ pub struct ModelResponse {
 
 pub type Generation<'a> = Pin<Box<dyn Future<Output = ModelResponse> + Send + 'a>>;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PricingMode {
+    /// Local reference price table estimates cost_micros in CNY millionths.
+    #[default]
+    Estimated,
+    /// Provider bills externally; no built-in unit price. Capped by requests & tokens.
+    ProviderBilled,
+    /// Local loopback model with zero API cost. Capped by requests & tokens.
+    LocalFree,
+}
+
 /// Capabilities and token estimates must be bounded, pure local operations.
 /// Generation must yield, honor cancellation, and never log request contents.
 pub trait ModelProvider: Send + Sync {
@@ -84,9 +96,16 @@ pub trait ModelProvider: Send + Sync {
     fn first_chunk_ms(&self, _attempt: &AttemptId) -> Option<u64> {
         None
     }
-    /// Network providers must identify their deployment to the consent gate.
-    fn model_id(&self) -> Option<&'static str> {
+    /// Active providers (cloud or local loopback) must identify their deployment
+    /// to the consent gate. Offline replay/mock providers return None.
+    fn model_id(&self) -> Option<&str> {
         None
+    }
+
+    /// How this deployment accounts for cost. Defaults to Estimated so legacy
+    /// providers without an explicit price still fail closed at admission.
+    fn pricing_mode(&self) -> PricingMode {
+        PricingMode::Estimated
     }
 
     /// Estimated upper bound in millionths of the account currency.

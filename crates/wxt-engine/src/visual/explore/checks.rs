@@ -4,6 +4,15 @@ use super::{Frame, NUMBERS, Outcome, Reference};
 use crate::visual::has;
 
 impl Reference {
+    // A direct request for the next midpoint has a fully determined answer,
+    // including a hit or an exhausted range. Do not guess from free prose.
+    pub(crate) fn asks_search_step(&self, q: &str) -> bool {
+        matches!(self.frame, Some(Frame::Search { .. }))
+            && has(q, "下一步|下一次|下一个|下次|接下来|然后")
+            && has(q, "比|哪个数|看谁|看哪|查哪|找哪|哪格|哪一格|中间")
+            && !has(q, "不要|不用|不想|只说|只讲|英文|英语|一句|两句|代码")
+    }
+
     // Only these single-variable changes are sufficiently constrained for a
     // checked comparison. Never reuse the diagram's old answer as a fallback.
     pub(crate) fn comparison(&self, question: &str) -> Option<String> {
@@ -175,6 +184,16 @@ fn search(frame: Option<Frame>, s: &str) -> bool {
     else {
         return false;
     };
+    if wrong_value(s, "目标", target, "")
+        || wrong_value(s, "要找", target, "")
+        || wrong_value(s, "目标值", target, "")
+        || s.split('、')
+            .filter_map(|n| n.parse::<u8>().ok())
+            .any(|value| !NUMBERS.contains(&value))
+            && s.matches('、').count() >= 2
+    {
+        return true;
+    }
     if let Some(i) = mid {
         for subject in [
             "这一步比较的",

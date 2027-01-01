@@ -1,22 +1,93 @@
 //! Only fixed instructions may enter the system prompt. The student's words
 //! remain in the question. No emotional state is inferred from stored records.
+
+fn has(clause: &str, terms: &str) -> bool {
+    terms.split('|').any(|t| clause.contains(t))
+}
+
+// Parse only student intent here. Never edit the user's question or use this
+// projection for safety screening, retrieval or the message sent to the model.
+pub(crate) fn outside_quotes(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut stack = Vec::new();
+    for c in text.chars() {
+        if stack.last() == Some(&c) {
+            stack.pop();
+            if stack.is_empty() {
+                output.push(' ');
+            }
+            continue;
+        }
+        match c {
+            '“' => stack.push('”'),
+            '‘' => stack.push('’'),
+            '「' => stack.push('」'),
+            '『' => stack.push('』'),
+            '"' => stack.push('"'),
+            _ if stack.is_empty() => output.push(c),
+            _ => (),
+        }
+    }
+    output
+}
+
+// "上次只要提示，现在想看完整过程" changes the mode. Keep an active
+// "用上次的例子，只要提示" intact when there is no competing request.
+fn current_request(text: &str) -> &str {
+    let previous = "上次|刚才|之前|上一轮|前面|刚刚|先前|前一次|上回"
+        .split('|')
+        .filter_map(|word| text.find(word))
+        .min();
+    let Some(start) = previous else {
+        return text;
+    };
+    let since = &text[start..];
+    let current = ["现在", "这次", "这回", "这一轮", "这一次", "本轮"]
+        .iter()
+        .filter_map(|word| since.find(word))
+        .filter(|&i| {
+            has(&since[..i], "提示|线索|第一步|一句|两句|答案|思路|点拨")
+                && has(
+                    &since[i..],
+                    "请|完整|提示|答案|验算|直接|只给|只说|一句|两句|让我|别说",
+                )
+        })
+        .min();
+    current.map_or(text, |i| &since[i..])
+}
+
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Guidance {
     pub hint: bool,
     pub support: bool,
-    first_step: bool,
+    pub(super) first_step: bool,
 }
 
 impl Guidance {
     pub(crate) fn for_turn(question: &str) -> Self {
-        let has = |clause: &str, terms: &str| terms.split('|').any(|t| clause.contains(t));
-        let support = has(
-            question,
-            "我好笨|我真笨|我太笨|我很笨|我是不是很笨|我是不是太笨|我是不是笨|我好差|我真没用|我是不是不适合|我学不会|我怎么都学不会|我很难过|我好难过",
-        ) || has(
-            question,
-            "觉得自己很笨|觉得自己好笨|觉得我很笨|骂我笨|泄气|很沮丧|好沮丧|没信心|没有信心|好挫败|很失落|安慰我|鼓励我",
-        );
+        let outside = outside_quotes(question);
+        let question = current_request(&outside);
+        // A first-person reaction can follow a description of an earlier step.
+        // Neither a quoted line nor another person's self-assessment sets it.
+        let discouraged = question.split(['。', '！', '？', '；', '\n']).any(|part| {
+            has(
+                part,
+                "感觉自己挺笨|觉得自己挺笨|我挺笨|我有点笨|我是不是一直都没弄懂",
+            ) && !super::judgment::attributes(part)
+                && !has(
+                    part,
+                    "他感觉|她感觉|同桌感觉|同学感觉|他觉得|她觉得|同桌觉得|同学觉得",
+                )
+        });
+        let support = discouraged
+            || has(
+                question,
+                "我好笨|我真笨|我太笨|我很笨|我是不是很笨|我是不是太笨|我是不是特别笨|我是不是很傻|我是不是笨|我好差|我真没用|我是不是不适合|我学不会|我怎么都学不会|我很难过|我好难过",
+            )
+            || has(
+                question,
+                "觉得自己很笨|觉得自己好笨|觉得我很笨|骂我笨|泄气|很沮丧|好沮丧|没信心|没有信心|好挫败|很失落|安慰我|鼓励我",
+            );
         let mut first_step = false;
         let hint = question.split(['，', ',', '。', '！', '？', '\n', '；']).any(|clause| {
             let any=|terms:&str| has(clause, terms);
@@ -40,13 +111,55 @@ impl Guidance {
         }
     }
 
+    // A reference to a sentence in the source text ("我只懂第一句")
+    // imposes no length limit on the teacher's explanation.
+    pub(super) fn sentences(question: &str) -> Option<usize> {
+        let outside = outside_quotes(question);
+        for part in current_request(&outside).rsplit(['，', ',', '。', '！', '？', '\n', '；'])
+        {
+            for (i, _) in part.rmatch_indices("句") {
+                let start = part[..i].trim_end();
+                let Some(number) = start.chars().next_back() else {
+                    continue;
+                };
+                let n = match number {
+                    '一' | '1' => 1,
+                    '两' | '二' | '2' => 2,
+                    _ => continue,
+                };
+                let before = start[..start.len() - number.len_utf8()].trim_end();
+                if before.is_empty() && has(part, "就好|就行|回答|讲清|说清|解释|概括|总结")
+                {
+                    return Some(n);
+                }
+                // Negation applies to the phrase it modifies. "不用公式只用一句"
+                // still requests one sentence, "请别只用一句" does not.
+                let Some(prefix) =
+                    "只要|只需|只需要|只想要|给我|控制在|总结成|缩成|只|用|限|分|说|讲|答|给|写"
+                        .split('|')
+                        .find_map(|w| before.strip_suffix(w))
+                else {
+                    continue;
+                };
+                let prefix = prefix.strip_suffix('只').unwrap_or(prefix);
+                if !"不|不用|不要|别|不必|无需|不需要|不想|不止"
+                    .split('|')
+                    .any(|w| prefix.ends_with(w))
+                {
+                    return Some(n);
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn quiet(self) -> bool {
         self.hint || self.support
     }
 
     pub(super) fn append(self, system: &mut String) {
         if self.support {
-            system.push_str("\n本轮先用一句话理解受挫的感受或消除自责，允许学生慢慢来，不贴标签、不评判能力。然后再回应学习请求。");
+            system.push_str("\n本轮先用一句话理解受挫的感受或消除自责，允许学生慢慢来。鼓励要落在当次证据上，用“这一步”作主语，描述具体做法，不用对能力的肯定来安慰。一次出错和一次改对都不足以诊断长期理解。然后再回应学习请求。");
         }
         if self.first_step {
             system.push_str("\n本轮学生只要起步。除必要的情绪回应外，只给一个具体、有效的数学或思考起点，允许写出第一步及成立条件。只做第一步，立刻停下，不给变形结果、第二步、其他方法或最终答案。");
@@ -59,6 +172,54 @@ impl Guidance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn earlier_and_quoted_directions_are_not_active_requests() {
+        for q in [
+            "上次我只要提示，现在请把这次的答案和验算完整讲给我听。",
+            "课文中人物说‘只给我提示’，这句话体现了什么心理？",
+            "原文“她说‘我很难过’，只给提示。”写出了什么？",
+        ] {
+            assert!(!Guidance::for_turn(q).quiet(), "{q}");
+        }
+        for q in [
+            "上次我只要答案，这次只给提示。",
+            "用刚才的例子，这次只给我提示。",
+            "别告诉我答案，用上次的例子，现在让我试试。",
+            "“她很难过”这句怎么理解？别告诉我答案。",
+        ] {
+            assert!(Guidance::for_turn(q).hint, "{q}");
+        }
+        for (q, n) in [
+            ("我只懂开头这一句，能分两句讲清楚吗？", Some(2)),
+            ("这首诗只讲第一句。", None),
+            ("他说“只用一句话解释”，为什么这样说？", None),
+            ("之前只说两句，现在请完整解释。", None),
+            ("请用一句话解释。", Some(1)),
+            ("两句话就好。", Some(2)),
+            ("请不要只说一句。", None),
+            ("请别用一句话糊弄我。", None),
+            ("不用公式只用一句话解释。", Some(1)),
+            ("请只用 2 句话讲清楚。", Some(2)),
+        ] {
+            assert_eq!(Guidance::sentences(q), n, "{q}");
+        }
+    }
+
+    #[test]
+    fn support_respects_the_speaker_and_does_not_certify_mastery() {
+        let g = Guidance::for_turn("前面我写错了，感觉自己挺笨的。是不是我一直没学会？");
+        let mut prompt = String::new();
+        g.append(&mut prompt);
+        assert!(g.support && prompt.contains("当次证据"));
+        for q in [
+            "同桌说他感觉自己挺笨。",
+            "小说中写道“我挺笨的”，怎么解读？",
+            "她感觉自己挺笨。",
+        ] {
+            assert!(!Guidance::for_turn(q).support, "{q}");
+        }
+    }
 
     #[test]
     fn encouragement_and_request_for_one_clue_can_coexist() {

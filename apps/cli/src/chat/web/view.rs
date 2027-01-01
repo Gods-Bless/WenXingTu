@@ -180,7 +180,7 @@ impl Browser {
         let who = c.student.id.clone();
         match op {
             "ask" | "branch" | "open" | "detour" => {
-                if c.local || host.key.is_some() && !self.consent {
+                if c.local || host.opt.remote() && !self.consent {
                     self.note = "请先确认本次会话的外发范围。".into();
                     return Ok(());
                 }
@@ -366,7 +366,7 @@ impl Browser {
                 }
             }
             "resume" if !c.local && self.resume_preview.take() == Some(a.id) => {
-                if host.key.is_some() && !self.consent {
+                if host.opt.remote() && !self.consent {
                     self.note = "请先确认本次会话的外发范围。".into();
                     return Ok(());
                 }
@@ -462,10 +462,59 @@ impl Browser {
         Ok(view)
     }
     pub(super) async fn snapshot(&mut self, host: &mut Host) -> AppResult<Value> {
+        use wxt_engine::provider::PricingMode;
         let db = &host.db;
+        let pricing_label = if host.opt.offline() {
+            "offline"
+        } else if host.opt.local() {
+            "admin"
+        } else {
+            match host.opt.spec.pricing_mode {
+                PricingMode::Estimated => "estimated",
+                PricingMode::ProviderBilled => "provider-billed",
+                PricingMode::LocalFree => "local-free",
+            }
+        };
+        let service = if host.opt.offline() {
+            json!({
+                "kind": "offline",
+                "name": "离线演示",
+                "host": "",
+                "model": "fixture",
+                "pricing": "offline",
+                "localModel": false,
+                "requiresKey": false,
+            })
+        } else if host.opt.local() {
+            json!({
+                "kind": "admin",
+                "name": "本机管理",
+                "host": "",
+                "model": "",
+                "pricing": "admin",
+                "localModel": false,
+                "requiresKey": false,
+            })
+        } else {
+            json!({
+                "kind": host.opt.spec.kind.id(),
+                "name": host.opt.spec.kind.display_name(),
+                "host": host.opt.spec.host,
+                "model": host.opt.spec.model,
+                "pricing": pricing_label,
+                "localModel": host.opt.local_model(),
+                "requiresKey": host.opt.spec.kind.requires_key(),
+            })
+        };
+        let mut limits = json!({"maxRequests":host.opt.max_requests,"budgetFen":host.opt.budget_fen});
+        if let Some(max_tokens) = host.opt.effective_max_tokens() {
+            limits["maxTokens"] = json!(max_tokens);
+        }
         let mut v = json!({
             "mode":if host.opt.offline(){"offline"}else if host.opt.local(){"local"}else{"live"},
-            "model":host.opt.model.id(),"consent":self.consent,
+            "model":host.opt.spec.model,"consent":self.consent,
+            "service":service,
+            "limits":limits,
             "page":self.page,"notice":self.note,
             "examples":if host.opt.offline(){&examples::QUESTIONS[..]}else{&[]},
         });
@@ -585,7 +634,28 @@ impl Browser {
             .cost_micros
             .saturating_add(all.pending.cost_micros)
             .saturating_add(all.reserved.cost_micros);
-        v["cost"] = json!({"calls":me.confirmed_requests,"pending":me.pending_requests,"reserved":me.reserved_requests,"paid":money(me.confirmed.cost_micros),"left":money((host.opt.budget_fen*10000).saturating_sub(used)),"remaining":host.opt.max_requests.saturating_sub(all.confirmed_requests+all.pending_requests+all.reserved_requests)});
+        let me_tokens = me.confirmed.input_tokens.saturating_add(me.confirmed.output_tokens);
+        let all_tokens = all
+            .confirmed
+            .input_tokens
+            .saturating_add(all.confirmed.output_tokens)
+            .saturating_add(all.pending.input_tokens)
+            .saturating_add(all.pending.output_tokens)
+            .saturating_add(all.reserved.input_tokens)
+            .saturating_add(all.reserved.output_tokens);
+        let max_tokens = host.opt.effective_max_tokens();
+        v["cost"] = json!({
+            "calls":me.confirmed_requests,
+            "pending":me.pending_requests,
+            "reserved":me.reserved_requests,
+            "paid":money(me.confirmed.cost_micros),
+            "left":money((host.opt.budget_fen*10000).saturating_sub(used)),
+            "remaining":host.opt.max_requests.saturating_sub(all.confirmed_requests+all.pending_requests+all.reserved_requests),
+            "tokens":me_tokens,
+            "maxTokens":max_tokens,
+            "tokensLeft":max_tokens.map(|cap| cap.saturating_sub(all_tokens)),
+            "pricing":pricing_label,
+        });
         Ok(v)
     }
 }

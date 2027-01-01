@@ -43,7 +43,7 @@ fn sse(frames: &[Value]) -> String {
 }
 
 fn read(raw: &str) -> ModelResponse {
-    wire::decode(MODEL, raw.as_bytes(), 64, SENTINEL, &mut None)
+    wire::decode(MODEL, raw.as_bytes(), 64, Some(SENTINEL), &mut None)
 }
 
 fn frame(text: &str, reason: Option<&str>) -> Value {
@@ -209,7 +209,7 @@ fn malformed_or_mixed_attempts_are_not_answers() {
         assert_eq!(read(&input).result, Err(ModelError::Protocol));
     }
     assert_eq!(
-        wire::decode(MODEL, &[0xff], 64, SENTINEL, &mut None).result,
+        wire::decode(MODEL, &[0xff], 64, Some(SENTINEL), &mut None).result,
         Err(ModelError::Protocol)
     );
 }
@@ -267,7 +267,7 @@ fn diagnostics_allow_only_uuid_and_evict_oldest_after_64_attempts() {
             MODEL,
             raw.replace("fixture", raw_id).as_bytes(),
             64,
-            SENTINEL,
+            Some(SENTINEL),
             &mut diagnostics.request_id,
         );
         assert!(result.result.is_ok());

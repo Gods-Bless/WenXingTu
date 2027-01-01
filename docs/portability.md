@@ -49,7 +49,7 @@ cargo run --frozen -p wxt-cli -- chat --local
   "version": 1,
   "exported_at": 1767225600,
   "generator": "0.2.2",
-  "extractor_version": 5,
+  "extractor_version": 6,
   "catalog_version": 3,
   "projector_version": 1,
   "replay": true,
@@ -71,7 +71,7 @@ cargo run --frozen -p wxt-cli -- chat --local
 | 字段 | 含义与约束 |
 | --- | --- |
 | format、version、generator | 固定格式名、交换格式整数版本、生成程序版本字符串。生成程序版本与数据库版本分别演进 |
-| extractor_version、catalog_version、projector_version | 正整数，依次表示证据提取、知识定义和认知投影规则版本。拒绝未知未来版本。当前目录 3 与提取器 5 配对。0.2.0 的目录 2 与提取器 4 以及 0.1 的目录 1 与提取器 3 使用冻结的旧定义和旧提取规则核验。更早的实验版提取器 1、2 只校验结构与旧定义，再以当前规则重新提取 |
+| extractor_version、catalog_version、projector_version | 正整数，依次表示证据提取、知识定义和认知投影规则版本。拒绝未知未来版本。当前目录 3 与提取器 6 配对。目录 3 与提取器 5、目录 2 与提取器 4、目录 1 与提取器 3 使用冻结的旧定义和旧提取规则核验。更早的实验版提取器 1、2 只校验结构与旧定义，再以当前规则重新提取 |
 | exported_at | 导出预览时冻结的 UTC Unix 秒数。确认时使用同一时间重新校验内容。时间只用于辨识副本，合并取舍依据修订链和删除决定 |
 | replay | 布尔值，区分模拟与个人数据 |
 | student | uid 为 32 位小写十六进制字符串，nickname 为 1 至 12 个汉字或字母，grade 为 1 至 12，language 可用 zh、zh-CN、zh-TW、en |

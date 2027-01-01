@@ -9,7 +9,13 @@ pub(super) fn plan(q: &str, a: &str, level: Level) -> Option<Diagram> {
             "面积|底和高|底边|垂足|三角形的高|高怎么|高在哪|高是|高在|高为什么|高画|画高",
         );
     let search = has(q, "二分查找|二分搜索|折半查找");
-    let maximum = has(q, "长方形|矩形") && has(q, "面积") && has(q, "最大|尽量大|最优");
+    let approaching = has(q, "长宽越接近|长和宽越接近|长与宽越接近")
+        && has(q, "越大")
+        && has(q, "四边|四条边|周长|四周|一圈")
+        && !has(q, "梯形|菱形|平行四边形|三角形");
+    let rectangle =
+        has(q, "长方形|矩形") || (approaching && has(q, "围栏") && has(a, "长方形|矩形|正方形"));
+    let maximum = rectangle && has(q, "面积") && (has(q, "最大|尽量大|最优") || approaching);
     match (area, search, maximum) {
         (true, false, false) => triangle(q, a, level),
         (false, true, false) => binary(q, a, level),
@@ -327,7 +333,14 @@ pub(crate) fn reversed_elimination(a: &str) -> bool {
 // Both side and area must be stated in the correct units. A worked
 // comparison can contain other rectangles. Check these separately, so a
 // true number in an example cannot substantiate a false optimum.
-fn square_measures(a: &str, unit: &str, side: i32) -> bool {
+// Return the verified offset from the square, so the comparison in the
+// diagram matches the one the learner just read.
+fn square_measures(
+    a: &str,
+    unit: &str,
+    side: i32,
+    mut comparison_step: Option<i32>,
+) -> Option<i32> {
     let mut has_side = false;
     let mut has_area = false;
     // Only strip formatting delimiters. Never interpret TeX, arbitrary
@@ -336,7 +349,12 @@ fn square_measures(a: &str, unit: &str, side: i32) -> bool {
     for delimiter in [r"\(", r"\)", r"\[", r"\]"] {
         clean = clean.replace(delimiter, "");
     }
+    // Explicit examples can also start after a comma in the same sentence.
     let a = clean
+        .replace("，比如", "。比如")
+        .replace("，例如", "。例如")
+        .replace("，比较", "。比较")
+        .replace("，对比", "。对比")
         .replace(r"\times", "×")
         .replace('＝', "=")
         .replace('＋', "+");
@@ -347,15 +365,19 @@ fn square_measures(a: &str, unit: &str, side: i32) -> bool {
         a[..i].ends_with(|c: char| c.is_ascii_digit()) && !a[i + 1..].starts_with('=')
     }) || (unit == "米" && a.contains("厘米"))
     {
-        return false;
+        return None;
     }
+    let mut square = has(
+        &a,
+        "正方形|长宽相等|长和宽相等|长等于宽|长宽各|长和宽都|长与宽相等|两边相等|长和宽各|长与宽都|长宽都",
+    );
     for sentence in a.split(['。', '；', ';', '\n']) {
+        let mut length = false;
+        let mut width = false;
         let mut comparison = Vec::new();
         let optimum = has(sentence, "最大|最优|最多|上限|最合算|最划算");
         for (i, _) in sentence.match_indices('米') {
-            let Some(before_unit) = sentence[..i + '米'.len_utf8()].strip_suffix(unit) else {
-                return false;
-            };
+            let before_unit = sentence[..i + '米'.len_utf8()].strip_suffix(unit)?;
             let area = before_unit.strip_suffix("平方");
             let before = area.unwrap_or(before_unit);
             let prefix = before.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -370,10 +392,10 @@ fn square_measures(a: &str, unit: &str, side: i32) -> bool {
                 {
                     continue;
                 }
-                return false;
+                return None;
             }
             let Ok(value) = digits.parse::<i32>() else {
-                return false;
+                return None;
             };
             if digits.starts_with('0')
                 || value > 10000
@@ -385,9 +407,36 @@ fn square_measures(a: &str, unit: &str, side: i32) -> bool {
                     && !prefix.ends_with("不超过")
                     && !prefix.ends_with("不大于")
             {
-                return false;
+                return None;
             }
             let clause = prefix.rsplit(['，', ',']).next().unwrap_or_default();
+            // Do not use a correct result to bless a contradictory product.
+            // This also recognizes a comparison written as "6×4=24平方米".
+            if area.is_some()
+                && let Some(expr) = clause.strip_suffix('=')
+                && let Some((left, right)) = expr.rsplit_once('×')
+                && let Ok(y) = right.parse::<i32>()
+                && let Some(digits) = left
+                    .rsplit(|c: char| !c.is_ascii_digit())
+                    .next()
+                    .filter(|s| !s.is_empty())
+            {
+                let Ok(x) = digits.parse::<i32>() else {
+                    return None;
+                };
+                if left[..left.len() - digits.len()].ends_with(['.', '．', '-', '−', '/'])
+                    || x.checked_add(y) != Some(2 * side)
+                    || x.checked_mul(y) != Some(value)
+                {
+                    return None;
+                }
+                if x == side && y == side {
+                    square = true;
+                    has_side = true;
+                } else if comparison.is_empty() {
+                    comparison.extend([(x, false), (y, false)]);
+                }
+            }
             let role = clause.trim_end_matches(['是', '为', '=', '：', ':']);
             if (!optimum || has(clause, "每多|就少|每增加|就减少|就缩短"))
                 && [
@@ -414,17 +463,24 @@ fn square_measures(a: &str, unit: &str, side: i32) -> bool {
                 continue;
             }
             if area.is_some() && value == side * side && !role.ends_with(['宽', '长']) {
+                if !comparison.is_empty() {
+                    return None;
+                }
                 has_area = true;
             } else if area.is_none()
                 && value == side
                 && !role.ends_with("面积")
                 && !role.ends_with("周长")
             {
+                length |= role.ends_with('长');
+                width |= role.ends_with('宽');
                 has_side = true;
             } else if area.is_none()
                 && ((value == side * 4
                     && (has(clause, "周长|总长|围栏|绳长|四边|长+宽)")
-                        || sentence[i + '米'.len_utf8()..].starts_with("围")))
+                        || ["围", "长的围栏", "的围栏"]
+                            .iter()
+                            .any(|term| sentence[i + '米'.len_utf8()..].starts_with(term))))
                     || (value == side * 2
                         && has(
                             clause,
@@ -433,17 +489,26 @@ fn square_measures(a: &str, unit: &str, side: i32) -> bool {
             {
                 continue;
             } else if optimum || has(clause, "正方形|边长|周长|总长|最终|答案") {
-                return false;
+                return None;
             } else {
                 comparison.push((value, area.is_some()));
             }
         }
+        // "长5米、宽5米" is also explicit when stated together in a sentence.
+        square |= length && width;
         match comparison.as_slice() {
             [] => (),
             [(x, false), (y, false), (product, true)] if x + y == side * 2 && x * y == *product => {
             }
             [(x, false), (y, false)] if x + y == side * 2 => (),
-            _ => return false,
+            _ => return None,
+        }
+        if let [(x, false), ..] = comparison.as_slice() {
+            let offset = (*x - side).abs();
+            if comparison_step.is_some_and(|step| step != offset) {
+                return None;
+            }
+            comparison_step = Some(offset);
         }
     }
     // Some explanations declare x and y in the original unit, then
@@ -456,32 +521,56 @@ fn square_measures(a: &str, unit: &str, side: i32) -> bool {
             let after = &a[i + t.len()..];
             after.is_empty() || after.starts_with(['，', '。', '时', '；', ','])
         });
-    let product = format!("{side}×{side}={}", side * side);
-    let factored = has(&a, "正方形|长宽相等|长和宽相等|两边相等")
-        && a.match_indices(&product).any(|(pos, _)| {
-            !a[..pos].ends_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '−' | '-'))
-                && a[pos + product.len()..].starts_with(&format!("平方{unit}"))
-        });
-    (has_side || named_solution || factored) && has_area
+    (square && (has_side || named_solution) && has_area)
+        .then_some(comparison_step.unwrap_or((side / 4).max(1)))
+}
+
+// "20米长的围栏围一个长方形" does not literally name a perimeter.
+// Require both one complete rectangle and independent confirmation in the
+// answer. A bare length, a side of a field or a perimeter in a prior turn
+// is not enough.
+fn closed_fence(after_unit: &str, a: &str, n: i32, unit: &str) -> bool {
+    let fence = after_unit
+        .strip_prefix("长的")
+        .or_else(|| after_unit.strip_prefix('的'))
+        .unwrap_or(after_unit);
+    let Some(rest) = fence
+        .strip_prefix("围栏")
+        .and_then(|s| s.strip_prefix('围'))
+    else {
+        return false;
+    };
+    let rest = rest.strip_prefix('成').unwrap_or(rest);
+    let shape = rest.strip_prefix("一个").unwrap_or(rest);
+    if !shape.starts_with("长方形") && !shape.starts_with("矩形") {
+        return false;
+    }
+    let a = a.replace([' ', '　', '*'], "");
+    has(
+        &a,
+        "围四边|围四条边|四边都围|四边都要围|四条边都围|四条边都要围|四条边全围|围一圈",
+    ) || ["周长", "周长是", "周长为", "周长="]
+        .iter()
+        .any(|prefix| a.contains(&format!("{prefix}{n}{unit}")))
 }
 
 // Exact integral examples only. Refuse extra constraints, ambiguous units,
 // other numbers, and unverified optima rather than drawing an assumed square.
 fn perimeter(q: &str, a: &str, level: Level) -> Option<Diagram> {
-    if !has(q, "四边|四条边|周长|四周|一圈")
+    let q = q.replace([' ', '　'], "");
+    let implicit = !has(&q, "四边|四条边|周长|四周|一圈");
+    let other_shape =
+        "墙|门|三边|三条边|三面|三侧|河|边界|开口|缺口|共用|只围两|不用围|不围|不是围|不必围|┌|└";
+    if has(&q, other_shape)
+        || has(a, other_shape)
         || has(
-            q,
-            "墙|门|三边|三条边|河|边界|围栏不够|剩下|剩余|留|不用围|不要围|不围|不许|不能|不是|不含|除外|至少|至多|整数|−|-|~|～|.|．|点|半米|/|分之|折叠|长比宽|宽比长|长宽比|比例|倍|相差|不等|不同|大于|小于|超过|拼接|隔开|米²|米³|毫米|分米|千米|立方|cm|m²",
-        )
-        || !has(
-            a,
-            "正方形|长宽相等|长和宽相等|长等于宽|长宽各|长和宽都|长与宽相等|两边相等|长和宽各|长与宽都|长宽都",
+            &q,
+            "围栏不够|剩下|剩余|留|改为|改成|不要围|不许|不能|不是|不含|除外|至少|至多|整数|−|-|~|～|.|．|点|半米|/|分之|折叠|长比宽|宽比长|长宽比|比例|倍|相差|不等|不同|大于|小于|超过|拼接|隔开|米²|米³|毫米|分米|千米|立方|cm|m²",
         )
         || !has(a, "最大|上限|最多")
     {
         return None;
     }
-    let q = q.replace([' ', '　'], "");
     let mut numbers = q
         .split(|c: char| !c.is_ascii_digit())
         .filter(|s| !s.is_empty());
@@ -496,17 +585,21 @@ fn perimeter(q: &str, a: &str, level: Level) -> Option<Diagram> {
     }
     let unit = ["厘米", "米"].into_iter().find(|u| after.starts_with(u))?;
     let m = n / 4;
-    if q.matches('米').count() != q.matches(unit).count()
+    if (implicit && !closed_fence(after.strip_prefix(unit)?, a, n, unit))
+        || q.matches('米').count() != q.matches(unit).count()
         || (unit == "米" && q.contains("厘米"))
-        || !square_measures(a, unit, m)
     {
         return None;
     }
+    let step = square_measures(a, unit, m, implicit.then_some((m / 4).max(1)))?;
     // Both shapes have the same scale. Start at the square and transfer
     // an equal amount to one side so the perimeter stays fixed.
-    let step = (m / 4).max(1);
-    let side = 96;
+    // Keep even a long narrow example inside the left column.
+    let side = 96.min(160 * m / (m + step));
     let delta = (side * step + m / 2) / m;
+    if side - delta < 3 {
+        return None;
+    }
     let simple = level == Level::Simple;
     let mut d = Diagram::new(
         "perimeter",
@@ -786,6 +879,115 @@ mod tests {
         assert!(plan(q, &a.replace("面积35", "面积最大为35"), Level::Core).is_none());
         assert!(plan("周长40厘米的长方形面积最大是多少？","长与宽的和为20厘米。设长为x厘米，宽为20−x厘米。长和宽相等，各10厘米时面积最大，是100平方厘米。",Level::Core).is_some());
     }
+    #[test]
+    fn single_closed_fence_requires_agreement_with_both_rectangles() {
+        let q = "20米长的围栏围一个长方形，长和宽怎么选面积会最大？请配图。";
+        let a = "20米围栏围成长方形，四条边都要围，所以长加宽是10米。长和宽都是5米时面积最大，为25平方米。比如长6米、宽4米，面积6×4＝24平方米。";
+        let d = super::super::plan(5, q, a).unwrap();
+        assert_eq!(d.id, "perimeter");
+        assert!(d.valid());
+        for text in ["周长都是 20 米", "6 × 4", "24 平方米", "5 × 5", "25 平方米"] {
+            assert!(
+                d.shapes
+                    .iter()
+                    .any(|s| matches!(s, Shape::Text { label, .. } if label == text))
+            );
+        }
+        assert!(
+            plan(
+                "用 24 米的围栏围成长方形，面积最大是多少？",
+                "周长是24米。正方形边长6米时最大，面积36平方米。对比7×5=35平方米。",
+                Level::Core
+            )
+            .is_some()
+        );
+        let separate = a.replace("长和宽都是5米", "长 5 米、宽 5 米");
+        assert!(plan(q, &separate, Level::Simple).is_some());
+        for bad in [
+            separate.replace("宽 5 米", "宽 4 米"),
+            a.replace("面积6×4＝24平方米", "面积25平方米"),
+            a.replace("四条边都要围", "只围三条边"),
+            a.replace("四条边都要围", "假设够用"),
+            a.replace("5米时", "6米时"),
+            a.replace("25平方米", "25平方厘米"),
+            a.replace("6×4", "7×4"),
+            a.replace("6×4＝24", "6×4＝25"),
+            a.replace("长6米、宽4米，面积6×4＝24", "长7米、宽3米，面积21"),
+        ] {
+            assert!(plan(q, &bad, Level::Simple).is_none(), "{bad}");
+        }
+        for changed in [
+            "一面靠墙",
+            "只围三面",
+            "有个缺口",
+            "改成两段",
+            "留一米",
+            "不能围成正方形",
+            "隔开",
+            "长宽比固定",
+            "多出2米",
+        ] {
+            assert!(
+                plan(&format!("{q}{changed}"), a, Level::Simple).is_none(),
+                "{changed}"
+            );
+        }
+        assert!(plan("长20米的长方形围栏，面积怎样最大？", a, Level::Simple).is_none());
+    }
+
+    #[test]
+    fn closer_sides_use_the_checked_comparison_not_a_default_example() {
+        let q = "我给故事里的兔子设计长方形菜地。44米围栏正好围完整四边，为什么长宽越接近，面积反而会越大？能画出来吗？";
+        let a = "四条边都要围，长加宽是22米。长和宽都是11米时，正方形面积最大，11×11=121平方米。比如长12米、宽10米，面积12×10=120平方米。";
+        for answer in [
+            a,
+            "正方形面积最大，11×11=121平方米。对比12×10=120平方米。",
+            "11×11=121平方米最大，比较12×10=120平方米。",
+        ] {
+            let d = super::super::plan(6, q, answer).unwrap();
+            assert!(d.valid());
+            let labels: Vec<_> = d
+                .shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Text { label, .. } => Some(label.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                labels,
+                [
+                    "周长都是 44 米",
+                    "12 × 10",
+                    "120 平方米",
+                    "11 × 11",
+                    "121 平方米"
+                ]
+            );
+        }
+        assert!(super::super::plan(6, q.split_once('。').unwrap().1, a).is_some());
+        let narrow = "如果长是20米、宽是2米，面积只有40平方米。如果长是11米、宽是11米，面积就是121平方米。正方形面积最大。";
+        let d = super::super::plan(6, q, narrow).unwrap();
+        assert!(
+            d.shapes
+                .iter()
+                .any(|s| matches!(s, Shape::Text { label, .. } if label == "20 × 2"))
+        );
+        for invalid in [
+            a.replace("12×10", "15×8"),
+            a.replace("120平方米", "121平方米"),
+            a.replace("长12米", "长13米"),
+            a.replace("121平方米", "120平方米"),
+            a.replace("121平方米", "121平方厘米"),
+            a.replace("比如", "最大时"),
+        ] {
+            assert!(plan(q, &invalid, Level::Simple).is_none(), "{invalid}");
+        }
+        for altered in ["靠墙围三边", "围四边但留门", "围两块地", "只围三面"] {
+            assert!(plan(&q.replace("围完整四边", altered), a, Level::Simple).is_none());
+        }
+    }
+
     #[test]
     fn no_inferred_length_or_rounded_solutions() {
         let answer = "最大面积是25平方米，正方形边长5米。";

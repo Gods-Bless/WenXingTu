@@ -13,6 +13,7 @@ use wxt_domain::Usage;
 #[derive(Default)]
 struct Provider {
     deployment: Option<&'static str>,
+    pricing: crate::provider::PricingMode,
     estimate: Option<u64>,
     expect_follow_up: bool,
     panic_id: bool,
@@ -22,9 +23,13 @@ struct Provider {
     panic_generating: bool,
 }
 impl ModelProvider for Provider {
-    fn model_id(&self) -> Option<&'static str> {
+    fn model_id(&self) -> Option<&str> {
         assert!(!self.panic_id, "injected deployment lookup fault");
         self.deployment
+    }
+
+    fn pricing_mode(&self) -> crate::provider::PricingMode {
+        self.pricing
     }
 
     fn max_cost_micros(&self, _: u64, _: u64) -> Option<u64> {
@@ -148,6 +153,83 @@ async fn remote_provider_needs_consent_deployment_student_and_budget() {
     );
     assert_eq!(expensive.calls.load(Ordering::Relaxed), 0);
     engine.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn unpriced_and_local_free_providers_require_finite_request_and_token_caps() {
+    use crate::provider::PricingMode;
+    for mode in [PricingMode::ProviderBilled, PricingMode::LocalFree] {
+        let provider = Arc::new(Provider {
+            deployment: Some("custom-model"),
+            pricing: mode,
+            estimate: None,
+            ..Default::default()
+        });
+        let db = Arc::new(MemoryStore::default());
+        // Rejected without explicit allow_unpriced or without finite token/request caps.
+        for bad in [
+            Config {
+                remote_student: Some("A".into()),
+                model: "custom-model".into(),
+                account: "openai-compat".into(),
+                allow_unpriced: false,
+                account_limit: crate::ledger::Limit {
+                    max_requests: 5,
+                    max_tokens: 1000,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Config {
+                remote_student: Some("A".into()),
+                model: "custom-model".into(),
+                account: "openai-compat".into(),
+                allow_unpriced: true,
+                account_limit: crate::ledger::Limit {
+                    max_requests: 5,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                Engine::start(provider.clone(), db.clone(), bad),
+                Err(EngineError::Unauthorized)
+            ));
+        }
+
+        // Accepted when allow_unpriced = true and both request & token caps are finite.
+        let cap = crate::ledger::Limit {
+            max_cost_micros: i64::MAX as u64,
+            max_requests: 2,
+            max_tokens: 900, // estimate_tokens()=300 + output_tokens=512 = 812 -> fits once, blocks second!
+        };
+        let engine = Engine::start(
+            provider.clone(),
+            db.clone(),
+            Config {
+                remote_student: Some("A".into()),
+                model: "custom-model".into(),
+                account: "openai-compat".into(),
+                allow_unpriced: true,
+                output_tokens: 512,
+                account_limit: cap,
+                student_limit: cap,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let h = &engine.handle;
+        let session = h.open(student(&db, "A").await).await.unwrap();
+        let mut t1 = h.ask(&session, "月光是什么？").await.unwrap();
+        assert_eq!(t1.wait_ready().await.unwrap().phase, Phase::Ready);
+        let row = db.get(t1.attempt).await.unwrap().unwrap();
+        assert_eq!(row.reservation.estimated.cost_micros, 0);
+        let d = h.claim(&t1.answer).await.unwrap();
+        h.confirm(d.receipt(Some(d.body.len()))).await.unwrap();
+        assert_eq!(provider.calls.load(Ordering::Relaxed), 1);
+        engine.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test(start_paused = true)]

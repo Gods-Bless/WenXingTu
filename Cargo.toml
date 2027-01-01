@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/cli", "crates/wxt-domain", "crates/wxt-engine", "crates/wxt-model", "crates/wxt-local", "crates/wxt-learning"]
+members = ["apps/cli", "apps/mobile/native", "crates/wxt-domain", "crates/wxt-engine", "crates/wxt-model", "crates/wxt-local", "crates/wxt-learning"]
 resolver = "3"
 
 [workspace.package]
@@ -14,7 +14,7 @@ wxt-domain = { path = "crates/wxt-domain" }
 wxt-learning = { path = "crates/wxt-learning" }
 wxt-engine = { path = "crates/wxt-engine" }
 wxt-local = { path = "crates/wxt-local" }
-wxt-model = { path = "crates/wxt-model" }
+wxt-model = { path = "crates/wxt-model", default-features = false }
 tokio = { version = "1.48", features = ["sync", "rt-multi-thread", "macros", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 serde = { version = "1", features = ["derive"] }

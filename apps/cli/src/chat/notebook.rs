@@ -246,7 +246,10 @@ impl Chat {
         };
         if self.provider.model_id().is_some() && !share {
             self.book.share_preview = Some(id);
-            say!("将替换当前临时上文。下一次提问时，DeepSeek 可能收到以下记录的必要内容。");
+            say!(
+                "将替换当前临时上文。下一次提问时，{} 可能收到以下记录的必要内容。",
+                self.recipient
+            );
             for r in &rows {
                 say!("{}", summary(r));
             }
@@ -415,6 +418,7 @@ impl Chat {
         }
         Ok(())
     }
+    #[cfg(feature = "desktop")]
     pub(super) async fn notebook(&mut self, db: &Arc<SqliteStore>, args: &[&str]) -> AppResult<()> {
         if let Err(e) = self.memory_command(db, args).await {
             match e.downcast_ref::<StoreError>() {

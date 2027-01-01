@@ -411,3 +411,145 @@ async fn natural_return_and_quote_have_no_extra_or_hidden_turns() {
     assert!(text.contains("/memory quote 4"), "{text}");
     assert_eq!(text.matches(REPLAY).count(), 4);
 }
+
+#[tokio::test]
+async fn named_main_thread_followup_may_group_two_previously_named_objects() {
+    let dir = tempdir().unwrap();
+    let text = chat(
+        dir.path(),
+        concat!(
+            "/profile add 小禾 8\n/memory on\n",
+            "红车每秒走3米，蓝车每秒走4米，蓝车领先5米。怎么求距离？\n",
+            "换个话题，月亮会发光吗？\n",
+            "回到之前的红蓝车，蓝车领先多少、两车速度各是多少？\n",
+            "/branches\n/history\n/usage\n/exit\n"
+        ),
+    )
+    .await;
+    assert_eq!(text.matches(REPLAY).count(), 3, "{text}");
+    assert!(text.contains("主线 · 当前上下文 3 轮"));
+    assert!(text.contains("本档案已确认 3 次"));
+    assert!(
+        text.contains("#3　回到之前的红蓝车，蓝车领先多少"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn resume_preview_names_active_provider_instead_of_hardcoded_deepseek() {
+    use wxt_engine::ledger::ProfileRepository;
+    let dir = tempdir().unwrap();
+    let live_dir = dir.path().join("live");
+    let db = wxt_local::SqliteStore::open(&live_dir).unwrap();
+    db.ensure_mode_for(false, "local".into()).await.unwrap();
+    let student = db
+        .save_profile(wxt_domain::StudentProfile {
+            id: wxt_domain::StudentId("student-00000001".into()),
+            nickname: "小禾".into(),
+            grade: 6,
+            language: "zh-CN".into(),
+            version: 1,
+        })
+        .await
+        .unwrap();
+    let grant = db.begin_memory(student.id.clone()).await.unwrap();
+    db.record_turn(
+        &grant,
+        wxt_local::memory::ConfirmedTurn {
+            turn_id: "turn-1".into(),
+            branch: "main".into(),
+            version: "v1".into(),
+            question: "月光能照出影子吗？".into(),
+            answer: "可以。月光被物体挡住时会在背光侧形成影子。".into(),
+            prior_hint: false,
+        },
+    )
+    .await
+    .unwrap();
+    db.end_memory(&grant).await.unwrap();
+    db.shutdown().await.unwrap();
+
+    let run = |args: &[&str], script: &str| {
+        let bin = env!("CARGO_BIN_EXE_wenxingtu");
+        let dir = dir.path().to_path_buf();
+        let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let script = script.to_owned();
+        async move {
+            let mut command = Command::new(bin);
+            command
+                .args(&args)
+                .current_dir(&dir)
+                .env("HOME", &dir)
+                .env("USERPROFILE", &dir)
+                .env("TMPDIR", &dir)
+                .env_remove("DEEPSEEK_API_KEY")
+                .env_remove("GEMINI_API_KEY")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let output = timeout(Duration::from_secs(20), async {
+                let mut child = command.spawn().unwrap();
+                let mut stdin = child.stdin.take().unwrap();
+                stdin.write_all(script.as_bytes()).await.unwrap();
+                drop(stdin);
+                child.wait_with_output().await.unwrap()
+            })
+            .await
+            .expect("cli hung");
+            let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+            assert!(output.status.success(), "{text}");
+            text
+        }
+    };
+
+    let live_str = live_dir.to_str().unwrap();
+    let local_preview = run(
+        &[
+            "chat",
+            "--provider",
+            "local",
+            "--allow-local-model",
+            "--base-url",
+            "http://127.0.0.1:11434/v1",
+            "--model",
+            "qwen2.5:7b",
+            "--data-dir",
+            live_str,
+        ],
+        "/resume 1\n/exit\n",
+    )
+    .await;
+    assert!(
+        local_preview.contains("本机模型（127.0.0.1:11434） 可能收到以下记录的必要内容"),
+        "{local_preview}"
+    );
+    assert!(!local_preview.contains("DeepSeek"), "{local_preview}");
+
+    let key_file = dir.path().join("synthetic_gemini.key");
+    fs::write(&key_file, "AIzaSy000000000000000000000000000000000\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let gemini_preview = run(
+        &[
+            "chat",
+            "--provider",
+            "gemini",
+            "--allow-remote",
+            "--key-file",
+            key_file.to_str().unwrap(),
+            "--data-dir",
+            live_str,
+        ],
+        "/resume 1\n/exit\n",
+    )
+    .await;
+    assert!(
+        gemini_preview.contains("Google Gemini 可能收到以下记录的必要内容"),
+        "{gemini_preview}"
+    );
+    assert!(!gemini_preview.contains("DeepSeek"), "{gemini_preview}");
+}

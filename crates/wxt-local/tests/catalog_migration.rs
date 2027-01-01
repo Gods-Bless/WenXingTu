@@ -436,3 +436,98 @@ async fn catalog_two_is_verified_before_rebuilding_and_preserves_source_ownershi
             .any(|(_, e)| e.key == "inertia_law")
     );
 }
+
+#[tokio::test]
+async fn extractor_five_quotes_are_verified_then_reclassified_without_rewriting_history() {
+    let seed = tempdir().unwrap();
+    let source = SqliteStore::open(seed.path()).unwrap();
+    let owner = import_v1(&source).await;
+    source
+        .correct(
+            owner.clone(),
+            1,
+            1,
+            Correction::Replace("月相是地球的影子。".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(source.drain_learning(owner.clone(), 64).await.unwrap(), 1);
+    let mut old: Value = serde_json::from_slice(&current(&source, &owner).await).unwrap();
+    source.shutdown().await.unwrap();
+
+    // The v5 extractor missed this attribution. Its observations for the
+    // reported misconception were identical to a direct claim.
+    let q = "你刚才说，月相是地球的影子。";
+    old["records"][0]["question"] = json!(q);
+    old["extractor_version"] = json!(5);
+    for r in old["records"].as_array_mut().unwrap() {
+        for item in r["evidence"].as_array_mut().unwrap() {
+            item["extractor_version"] = json!(5);
+        }
+    }
+    let first = old["records"][0]["evidence"].as_array().unwrap();
+    assert!(first.iter().any(|e| e["key"] == "moon_phase"
+        && e["support"] == "Independent"
+        && e["conclusion"] == "Conflicting"));
+    let dir = tempdir().unwrap();
+    let db = SqliteStore::open(dir.path()).unwrap();
+    let mut wrong = old.clone();
+    wrong["records"][0]["evidence"][0]["support"] = json!("Quoted");
+    assert_eq!(
+        db.preview_import(ImportTarget::New, serde_json::to_vec(&wrong).unwrap())
+            .await
+            .err(),
+        Some(ArchiveError::Invalid)
+    );
+    assert!(db.profiles().await.unwrap().is_empty());
+
+    let bytes = serde_json::to_vec(&old).unwrap();
+    let pending = db
+        .preview_import(ImportTarget::New, bytes.clone())
+        .await
+        .unwrap();
+    let who = db.apply_import(pending).await.unwrap().student;
+    let expected = db.evidence(who.clone()).await.unwrap();
+    assert!(
+        expected
+            .iter()
+            .any(|(id, e)| *id == 1 && e.key == "moon_phase" && e.support == Support::Quoted)
+    );
+    let archive = current(&db, &who).await;
+    let output: Value = serde_json::from_slice(&archive).unwrap();
+    assert_eq!(output["extractor_version"], json!(EXTRACTOR_VERSION));
+    for field in ["question", "quoted", "revision", "lineage", "prior_hint"] {
+        assert_eq!(output["records"][0][field], old["records"][0][field]);
+    }
+    db.shutdown().await.unwrap();
+
+    let raw = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
+    raw.execute_batch("UPDATE learning_events SET extractor=5;")
+        .unwrap();
+    drop(raw);
+    let db = SqliteStore::open(dir.path()).unwrap();
+    assert!(db.evidence(who.clone()).await.unwrap().is_empty());
+    assert_eq!(db.drain_learning(who.clone(), 64).await.unwrap(), 4);
+    assert_eq!(db.evidence(who.clone()).await.unwrap(), expected);
+    assert_eq!(db.rebuild(who.clone()).await.unwrap(), 4);
+    assert_eq!(current(&db, &who).await, archive);
+    assert_eq!(db.forget(who.clone(), Some(1)).await.unwrap(), 1);
+    let again = db
+        .preview_import(ImportTarget::Existing(who.clone()), bytes)
+        .await
+        .unwrap();
+    assert_eq!((again.added, again.updated, again.deleted), (0, 0, 0));
+    db.apply_import(again).await.unwrap();
+    assert!(
+        !db.evidence(who.clone())
+            .await
+            .unwrap()
+            .iter()
+            .any(|(id, _)| *id == 1)
+    );
+    assert!(
+        !std::str::from_utf8(&current(&db, &who).await)
+            .unwrap()
+            .contains(q)
+    );
+}

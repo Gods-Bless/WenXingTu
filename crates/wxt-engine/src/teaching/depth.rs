@@ -25,48 +25,103 @@ impl Depth {
 
     pub(crate) fn requested(question: &str) -> Option<Self> {
         // A narrator in a reading passage is not the learner.
-        let mut quoted = false;
-        let outside: String = question
-            .chars()
-            .filter(|c| match c {
-                '“' | '‘' | '「' | '『' => {
-                    quoted = true;
-                    false
+        let outside = super::guidance::outside_quotes(question);
+        Self::signals(&outside)
+            .map(|(_, depth)| depth)
+            .reduce(|a, b| if a == b { a } else { Self::Mixed })
+    }
+
+    // Keep source and punctuation identical for the lead, subject guides
+    // and visuals. A reported claim and a separate request may coexist.
+    pub(crate) fn signals(unquoted: &str) -> impl Iterator<Item = (&str, Self)> {
+        let mut reported = false;
+        unquoted
+            .split_inclusive(['，', ',', '。', '？', '?', '！', '!', '；', ';', '\n'])
+            .filter_map(move |part| {
+                // “同桌说，我会算分数” is still a report. End its scope
+                // at the next clause, so a fresh request can take effect.
+                let quoted = reported;
+                reported = part.strip_suffix(['，', ',']).is_some_and(|lead| {
+                    let lead = lead.trim_end();
+                    ["说", "说过", "认为", "觉得", "以为"]
+                        .iter()
+                        .any(|s| lead.ends_with(s))
+                        && Self::attribution(lead)
+                });
+                let part = part.trim();
+                if quoted || part.chars().nth(1).is_none() {
+                    return None;
                 }
-                '”' | '’' | '」' | '』' => {
-                    quoted = false;
-                    false
-                }
-                '"' => {
-                    quoted = !quoted;
-                    false
-                }
-                _ => !quoted,
+                Self::clause(part)
             })
-            .collect();
+    }
+
+    // No inference of a student's level from another speaker, a disputed
+    // attribution, or agreement with a proposed claim.
+    pub(super) fn attribution(text: &str) -> bool {
+        super::judgment::attributes(text)
+            || "同学|同桌|别人|老师认为|老师觉得|原文说|题目说|你觉得我|你认为我|你以为我|你怎么知道|你凭什么|你怎么判断|我没说|我没讲|我没表示|我没提|我没有说|不代表我|同意|赞成|反对|认同|我支持|我不支持|我的思路|我是怎么算|我用的什么方法"
+                .split('|')
+                .any(|s| text.contains(s))
+    }
+
+    fn clause(part: &str) -> Option<(&str, Self)> {
+        // “你说的我没听懂” is a report by the learner about an explanation.
+        // “你说我没听懂” reports what the guide claimed about the learner.
+        let part = ["你说的", "你刚才说的", "你前面说的", "你之前说的"]
+            .iter()
+            .find_map(|lead| part.strip_prefix(lead))
+            .unwrap_or(part);
+        // A request about presentation can stand even when the premise
+        // is disputed: “我不同意你的说法请你从头讲”. Never use the
+        // disputed part to infer missing prerequisites or prior mastery.
+        let attributed = Self::attribution(part);
+        let outside = if attributed {
+            let start = ["请", "但我想", "还是想", "我希望", "你说简单", "能不能讲"]
+                .iter()
+                .filter_map(|marker| part.rfind(marker))
+                .max()?;
+            &part[start..]
+        } else {
+            part
+        };
         let has = |words: &str| words.split('|').any(|s| outside.contains(s));
+        let self_report = !attributed
+            && (!has("吗") || has("能再讲|能再说|能讲讲|能说说|能解释"))
+            && !has(
+                "如果我|假设我|假如我|假装我|是不是我|我是不是|我不是不|我不是没|并非不|并非没|他不懂|她不懂|他没学|她没学|你怎么确定|你怎么能|说明我|证明我|意味着我|能判断我|表示我|推断我|就算我",
+            );
         // Explicit requests can run in either direction at every age.
         // A student's explanation in one part never licenses skipping a
         // different prerequisite in another part.
-        let simpler = has(
-            "简单点|说简单|讲简单|通俗一点|从头讲|从头说|从基础|从零|讲慢|换个比方|换种说法|能听懂的话|不要公式|不用公式|别用公式|没听懂|没看懂|听不懂|看不懂|还不懂|不太懂|没弄懂|没懂|没学过|还没学|刚开始学|刚学|弄不清|搞不清|想不通|没想通|不太明白|不太理解|分不清|我一直以为|不知道怎么|不知道该|不明白|基础不好|太难了|不理解|别讲太深|别再深入|不用再深入|不要再深入|还是不懂|还不会|我不懂|我不会|不太会|没学到|没接触过",
-        ) && !has("不要从头|不用从头|别从头|不必从头|不是没听懂|并非不懂");
+        let simplify = has(
+            "简单点|说简单|讲简单|通俗一点|从头讲|从头说|从基础|从零|讲慢|换个比方|换种说法|能听懂的话|不要公式|不用公式|别用公式|别讲太深|别再深入|不用再深入|不要再深入",
+        ) && !has("不要从头|不用从头|别从头|不必从头");
+        let unsure = self_report
+            && has(
+                "没听懂|没看懂|听不懂|看不懂|还不懂|不太懂|没弄懂|没懂|没学过|还没学|刚开始学|刚学|刚入门|才入门|是新手|刚接触|初学者|不拿手|还不熟|弄不清|搞不清|想不通|没想通|不太明白|不太理解|分不清|不知道怎么|不知道该|不明白|基础不好|太难了|不理解|还是不懂|还不会|我不懂|我真不懂|我真的不懂|我不会|不太会|没学到|没接触过",
+            )
+            && !has("不是没听懂|并非不懂");
         let further = has(
             "再深入|深入一点|讲深一点|再深一点|深入讲|往深|严谨推导|严格证明|详细推导|想看推导|想知道推导|从原理推|不用从头|不要从头|跳过基础|不必从头|别重复基础|别再讲定义|深入分析|更深入|深入一些|深入点|请推导|怎么推导|想推导|推导一下",
         ) && !has(
             "不用再深入|不要再深入|别再深入|不用推导|不必推导|不要推导|不需要推导|不要深入|不用深入|别深入|不想深入|不想再深入|无需深入",
         );
-        let known = has(
-            "我知道|我已经知道|我懂|我已经懂|已经学过|我已学过|我学过|我会用|我能用|我已经会|我理解|我明白|我掌握|我能算|已经弄懂|已经理解|我能解释|我会算|我看出|我算出|我注意到|我推到|我能看出|我学会|我会求|我可以算|我能证明|我能推|我熟悉|我会画|我已经能",
-        ) && !has(
-            "让我知道|让我懂|让我明白|帮我理解|帮我弄懂|帮我知道|我知道吗|我能用什么|我能用哪些|我知道自己不|我知道得不",
-        );
-        match (simpler, known || further) {
-            (true, true) => Some(Self::Mixed),
-            (true, false) => Some(Self::Reframe),
-            (false, true) => Some(Self::Extend),
-            _ => None,
-        }
+        let known = self_report
+            && !outside.ends_with(['?', '？'])
+            && has(
+                "我已经懂|已经学过|我已学过|我学过|我会用|我能用|我已经会|我已掌握|我掌握了|我能算|已经弄懂|已经理解|我能解释|我会算|我学会|我会求|我可以算|我能证明|我能推|我熟悉|我会画|我已经能|挺拿手|很拿手|很熟练|我擅长|很擅长",
+            )
+            && !has(
+                "我能用什么|我会用什么|我可以算出什么|能不能|我能用哪|我能算出什么|我能证明什么|我会算错|我能算错",
+            );
+        let depth = match (simplify || unsure, known || further) {
+            (true, true) => Self::Mixed,
+            (true, false) => Self::Reframe,
+            (false, true) => Self::Extend,
+            _ => return None,
+        };
+        Some((outside, depth))
     }
 
     pub(super) fn append(self, system: &mut String, guidance: Guidance) {
@@ -87,13 +142,13 @@ impl Depth {
                 "越过表层现象，建立可检验的关系，展示推导。解释其适用范围，明示假设或证据限度。优先讲清一个深层机制，省去重复描述。"
             }
             Self::Reframe => {
-                "用简短两段先纠正误解或解释卡住的词，再用一个具体情境对比，带着学生从第一步走回原问题。有数量时直接选便于计算的数字，不先设字母。"
+                "用简短两段解释关键概念或学生明确说卡住的词，再用一个具体情境对比，带着学生从第一步走回原问题。有数量时直接选便于计算的数字，不先设字母。"
             }
             Self::Extend => {
-                "核对前提，有误先温和纠正。默认用两个短段。成立就从学生已到的那一步接着推，省去重复计算和定义。用一般关系、反例或证据限度解释关键区别，未说明的基础不可假定。"
+                "核对前提，有误先温和纠正。默认用两个短段。只承接学生明确写出的步骤，省去重复计算和定义。用一般关系、反例或证据限度解释关键区别，只省略已经说明的基础，换到其他学科仍从该科的实际起点讲。"
             }
             Self::Mixed => {
-                "用简短两段，各问分别找起点。已理解的部分一笔带过，重点帮学生跨过卡住的那一步。数量题先选方便的具体数字说明，再解释为何换个数也成立。不要把一科的熟悉程度推到另一科。"
+                "用简短两段，各问分别找起点。只略过明确要求跳过的部分，重点讲解学生点出的疑问。数量题可先用具体数字，沿用方法前先核对学生是否实际给出。不要把一科的熟悉程度推到另一科。"
             }
         };
         system.push_str("\n讲解起点（仅供解释题使用，服从本轮要求、篇幅和明确基础，不报学段）：");
@@ -117,11 +172,11 @@ impl Depth {
                 "从孩子能想象的变化解释原因，保留必要条件。参考知识不用逐条复述，不展开微观细节、符号和专门术语。"
             }
             (Self::Mechanism, "语文") => {
-                "把关键词与另外两处动作或语境连起来解释感受，说明推断依据。"
+                "紧扣原文已有的关键词和语境，说明哪些是文本事实、哪些是可能的解读。不为凑足例子补细节。"
             }
             (Self::Mechanism, "历史") => "对照材料的对象和时间，用一项具体可核对的证据解释差异。",
             (Self::Mechanism, "数学") => {
-                "说明哪一个量不变，比较改变前后为什么成立。用初中代数或几何说清关键一步的理由，不能用结论证明自己。"
+                "比较前后条件，若有不变量，解释原因。用初中代数或几何说清关键一步的理由，不能用结论证明自己。"
             }
             (Self::Mechanism, "工程与计算机") => {
                 "用小例子按顺序走一遍，说明少了关键一步会怎样。"
@@ -162,24 +217,24 @@ impl Depth {
             (Self::Analysis, "化学") => {
                 "从粒子尺度解释观察结果，涉及平衡时讲清正逆过程和净变化的区别。"
             }
-            (Self::Mixed | Self::Reframe, "数学" | "物理") => {
+            (Self::Mixed, _) => "按每小问明确说的基础分别讲，没说过会的地方不能跳步。",
+            (Self::Reframe, "数学" | "物理") => {
                 "学生对具体量卡住时先用好算的数走完一遍，不设字母。若缺的量可以自行举例，说明选它只是方便，解释换一个数为什么也行。"
             }
-            (Self::Mixed | Self::Reframe, "语文") => {
-                "把引文中的叙述者与提问学生分开，先解释困惑的那个细节。"
-            }
-            (Self::Mixed | Self::Reframe, "生物") => {
+            (Self::Reframe, "语文") => "把引文中的叙述者与提问学生分开，先解释困惑的那个细节。",
+            (Self::Reframe, "生物") => {
                 "从每个结构的实际作用解释，先用日常话说清物质走过的路，术语随用随解释。"
             }
             (Self::Extend, "数学" | "物理") => {
-                "从学生已得到的量直接推到一般关系，避免再走一遍原来的算法，按题意核对单位或可取范围。"
+                "从题中已知量推到一般关系，核对单位或可取范围。只给结果时，不能据此还原学生的算法。"
             }
             (Self::Extend, "语文" | "历史") => {
-                "从学生已注意的细节往下推，解释表达手法或材料取舍如何改变读者判断。引用原词，不擅自统计字数。"
+                "从原文细节往下推，解释表达手法或材料取舍如何改变读者判断。引用原词，不擅自统计字数。"
             }
             (Self::Extend, "生物" | "化学") => {
                 "若比较两个过程，解释表面相似下的机制差别和推论边界。"
             }
+            (Self::Reframe, _) => "从题中具体的词或现象讲起，先用一个直观对比说明原因。",
             _ => "",
         }
     }
@@ -188,6 +243,54 @@ impl Depth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conclusions_and_reports_do_not_select_a_teaching_level() {
+        for q in [
+            "我算出来结果是 12，哪一步有问题？",
+            "我注意到水位上升了。",
+            "我一直以为月亮会发光。",
+            "我知道答案，我的思路是什么？",
+            "我不同意你说我不会解方程。",
+            "我同意你的结论，所以我已经学过了吗？",
+            "老师说我会算分数，你同意吗？",
+            "你说我没听懂分数。",
+            "我支持你说我学过分数的判断。",
+            "同桌说，我会算分数。这能证明什么？",
+            "我能用相似三角形？",
+            "这能说明我已经懂了分数吗？",
+            "我已经知道答案是12。",
+            "你怎么知道我没学过光学？",
+            "我不是没听懂。",
+            "如果我会算这题，说明什么？",
+        ] {
+            assert_eq!(Depth::requested(q), None, "{q}");
+        }
+        assert_eq!(
+            Depth::requested("同桌没学过分数，我想看推导。"),
+            Some(Depth::Extend)
+        );
+        assert_eq!(
+            Depth::requested("我不同意你的说法请你从头讲。"),
+            Some(Depth::Reframe)
+        );
+        assert_eq!(
+            Depth::requested("你说我不会但我想看推导。"),
+            Some(Depth::Extend)
+        );
+        for q in [
+            "请你说简单点。",
+            "你说的分数我没听懂。",
+            "你刚才说的我真的不懂。",
+            "我没学过这个能解释一下吗？",
+        ] {
+            assert_eq!(Depth::requested(q), Some(Depth::Reframe), "{q}");
+        }
+        assert_eq!(
+            Depth::requested("我不同意，请讲简单点。"),
+            Some(Depth::Reframe)
+        );
+    }
+
     #[test]
     fn starting_points_change_at_school_transitions_not_on_user_labels() {
         for (grade, expected) in [

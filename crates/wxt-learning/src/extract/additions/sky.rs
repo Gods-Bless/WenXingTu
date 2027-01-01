@@ -50,6 +50,28 @@ impl Extractor<'_> {
                 "各种色光",
                 "彩虹的颜色",
             ]);
+            // Allow "白色不是一种单独的光/不是单色光，而是各种颜色的光混在一起"
+            // while still rejecting negations of multi-color composition.
+            let negated_mix = t.match_indices("不是").any(|(i, _)| {
+                let after = &t[i + "不是".len()..];
+                ![
+                    "单一",
+                    "单色",
+                    "一种单独",
+                    "单独一种",
+                    "只有一种",
+                    "纯白",
+                    "单纯",
+                ]
+                .iter()
+                .any(|ok| after.starts_with(ok))
+            });
+            let mono_claim = t.match_indices("单色").any(|(i, _)| {
+                let before = &t[..i];
+                !["不是", "并非", "不只", "非"]
+                    .iter()
+                    .any(|neg| before.ends_with(neg))
+            });
             let claim =
                 many && has(&[
                     "含",
@@ -64,25 +86,25 @@ impl Extractor<'_> {
                     "由",
                     "阳光里",
                     "白光里",
-                ]) && !has(&[
-                    "花园",
-                    "衣服",
-                    "颜料",
-                    "照出",
-                    "油漆",
-                    "照在",
-                    "照着",
-                    "墙上",
-                    "照片",
-                    "不含",
-                    "没有",
-                    "不包含",
-                    "不是",
-                    "不由",
-                    "并非",
-                    "单色",
-                    "不是多种",
-                ]);
+                ]) && !negated_mix
+                    && !mono_claim
+                    && !has(&[
+                        "花园",
+                        "衣服",
+                        "颜料",
+                        "照出",
+                        "油漆",
+                        "照在",
+                        "照着",
+                        "墙上",
+                        "照片",
+                        "不含",
+                        "没有",
+                        "不包含",
+                        "不由",
+                        "并非",
+                        "不是多种",
+                    ]);
             self.assess(
                 "sun_colors",
                 t,
@@ -93,6 +115,11 @@ impl Extractor<'_> {
             );
         }
         if blue && scattered && has(&["空气", "大气", "气体", "分子"]) {
+            // Do not falsely reject "蓝光比红光更容易被散射/散开" because
+            // "比红光更" contains the substring "红光更".
+            let red_more = t
+                .match_indices("红光更")
+                .any(|(i, _)| !t[..i].ends_with('比'));
             let claim = has(&[
                 "更容易",
                 "比较容易",
@@ -104,28 +131,32 @@ impl Extractor<'_> {
                 "散射更多",
                 "散射更",
                 "散射得更",
+                "散开得多",
+                "散开更多",
+                "散开得更",
+                "散开得最",
                 "更常",
                 "容易被",
                 "更爱",
-            ]) && !has(&[
-                "不容易",
-                "不是",
-                "不会",
-                "更难",
-                "不散射",
-                "吸收",
-                "波长更长",
-                "波长长",
-                "波长较长",
-                "反射",
-                "不易",
-                "不更容易",
-                "蓝光较弱",
-                "红光更",
-                "红光比蓝光更",
-                "不比",
-                "没有",
-            ]);
+            ]) && !red_more
+                && !has(&[
+                    "不容易",
+                    "不是",
+                    "不会",
+                    "更难",
+                    "不散射",
+                    "吸收",
+                    "波长更长",
+                    "波长长",
+                    "波长较长",
+                    "反射",
+                    "不易",
+                    "不更容易",
+                    "蓝光较弱",
+                    "红光比蓝光更",
+                    "不比",
+                    "没有",
+                ]);
             self.assess(
                 "blue_scatter",
                 t,

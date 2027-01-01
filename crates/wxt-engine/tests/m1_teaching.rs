@@ -394,7 +394,10 @@ fn bundled_education_and_prompt_versions_cannot_be_mixed() {
         Err(TeachingError::InvalidResources)
     ));
     let p = TeachingPolicy::bundled().unwrap();
-    assert_eq!(p.versions(), ("education/v2", "general/v5"));
+    assert_eq!(p.versions(), ("education/v2", "general/v6"));
+    let previous =
+        TeachingPolicy::from_resources("education/v2\n原则", "general/v5\n任务").unwrap();
+    assert_eq!(previous.versions(), ("education/v2", "general/v5"));
 }
 
 #[test]

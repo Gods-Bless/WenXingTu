@@ -1,8 +1,29 @@
-//! 模型适配器。DeepSeek 只接收获准的一次请求，回放和模拟实现完全离线。
+//! 模型适配器。仅接收获准的一次请求，支持 DeepSeek、OpenAI 及兼容协议、
+//! Anthropic Claude、Google Gemini 与仅限本机回环地址的本地模型。回放和模拟实现完全离线。
 
+mod anthropic;
 mod deepseek;
+mod gemini;
+mod leak;
+mod mobile;
+mod openai;
+pub mod pricing;
+#[cfg(test)]
+mod providers_tests;
+pub mod spec;
+#[cfg(feature = "desktop")]
 mod transport;
+
+pub use anthropic::Anthropic;
 pub use deepseek::{DeepSeek, DeepSeekDiagnostics, DeepSeekModel};
+pub use gemini::Gemini;
+pub use mobile::MobileTransport;
+pub use openai::OpenAiCompatible;
+pub use pricing::PriceRate;
+pub use spec::{
+    ANTHROPIC_ENDPOINT, DEEPSEEK_ENDPOINT, GEMINI_BASE, LMSTUDIO_DEFAULT_BASE, OLLAMA_DEFAULT_BASE,
+    OPENAI_ENDPOINT, ProviderKind, ProviderSpec, SpecError,
+};
 
 mod stream;
 
@@ -18,11 +39,57 @@ use std::{
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use wxt_domain::Usage;
+#[cfg(feature = "desktop")]
+use wxt_engine::credentials::Credential;
 use wxt_engine::provider::{
     Generation, ModelCapabilities, ModelError, ModelProvider, ModelRequest, ModelResponse, Support,
 };
 
 use stream::{Frame, aggregate, failure};
+
+/// Build a desktop model provider from a validated specification and optional credential.
+#[cfg(feature = "desktop")]
+pub fn build_provider(
+    spec: ProviderSpec,
+    credential: Option<Credential>,
+) -> Result<Arc<dyn ModelProvider>, ModelError> {
+    match spec.kind {
+        ProviderKind::DeepSeek => {
+            let model = spec.deepseek_model().ok_or(ModelError::InvalidRequest)?;
+            let key = credential.ok_or(ModelError::Authentication)?;
+            Ok(Arc::new(DeepSeek::new(key, model).with_proxy(spec.proxy)))
+        }
+        ProviderKind::OpenAi | ProviderKind::OpenAiCompatible | ProviderKind::Local => {
+            Ok(Arc::new(OpenAiCompatible::new(spec, credential)?))
+        }
+        ProviderKind::Anthropic => {
+            let key = credential.ok_or(ModelError::Authentication)?;
+            Ok(Arc::new(Anthropic::new(spec, key)?))
+        }
+        ProviderKind::Gemini => {
+            let key = credential.ok_or(ModelError::Authentication)?;
+            Ok(Arc::new(Gemini::new(spec, key)?))
+        }
+    }
+}
+
+/// Build an in-process mobile model provider. Credentials stay strictly in the mobile host.
+pub fn build_mobile_provider(
+    spec: ProviderSpec,
+    transport: MobileTransport,
+) -> Result<Arc<dyn ModelProvider>, ModelError> {
+    match spec.kind {
+        ProviderKind::DeepSeek => {
+            let model = spec.deepseek_model().ok_or(ModelError::InvalidRequest)?;
+            Ok(Arc::new(DeepSeek::mobile(transport, model)))
+        }
+        ProviderKind::OpenAi | ProviderKind::OpenAiCompatible | ProviderKind::Local => {
+            Ok(Arc::new(OpenAiCompatible::mobile(spec, transport)?))
+        }
+        ProviderKind::Anthropic => Ok(Arc::new(Anthropic::mobile(spec, transport)?)),
+        ProviderKind::Gemini => Ok(Arc::new(Gemini::mobile(spec, transport)?)),
+    }
+}
 
 /// 只代表合成协议，不代表任何实际模型部署。
 pub fn offline_capabilities() -> ModelCapabilities {

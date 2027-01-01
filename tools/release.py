@@ -11,6 +11,16 @@ ROOT = Path(__file__).resolve().parents[1]
 TEXT = {".rs", ".toml", ".py", ".md", ".txt", ".json", ".html", ".css", ".js",
         ".tsv", ".yml", ".yaml", ".sql"}
 SPECIAL = {"LICENSE", ".gitignore", ".gitattributes", "Cargo.lock"}
+MOBILE_SOURCE = {'.dart','.swift','.xml','.kts','.kt','.xcconfig',
+                 '.pbxproj','.xcscheme','.xcworkspacedata','.xcsettings','.storyboard'}
+MOBILE_FILES = {'pubspec.lock','android/gradle.properties',
+                'android/gradle/wrapper/gradle-wrapper.properties',
+                'ios/Runner/Info.plist','ios/Flutter/AppFrameworkInfo.plist',
+                'ios/Runner/Runner-Bridging-Header.h'}
+MOBILE_ICON = re.compile(
+    r'android/app/src/main/res/mipmap-(?:m|h|x{1,3}h)dpi/ic_launcher\.png'
+    r'|ios/Runner/Assets\.xcassets/(?:AppIcon\.appiconset/Icon-App-[0-9.x]+@[123]x'
+    r'|LaunchImage\.imageset/LaunchImage(?:@[23]x)?)\.png')
 PRIVATE = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{20,}"
     rb"|[a-zA-Z]:[\\/]Users[\\/][\w.-]+[\\/]|/(?:home|Users)/[\w.-]+/"
@@ -30,8 +40,19 @@ def require(ok, message):
 
 def check_file(name, data):
     path = PurePosixPath(name)
+    app = path.is_relative_to('apps/mobile')
+    relative = path.relative_to('apps/mobile').as_posix() if app else ''
+    if app:
+        require(not set(path.parts) & {'.dart_tool','build','.gradle','jniLibs',
+                'Pods','xcuserdata','ephemeral','DerivedData','Native','.cxx'},
+                'generated mobile artifact')
+        require(path.name not in {'Generated.xcconfig','GeneratedPluginRegistrant.h',
+                'local.properties','key.properties'}, 'generated mobile settings')
+    platform = app and (path.suffix in MOBILE_SOURCE or relative in MOBILE_FILES
+                        or path.name in {'.gitignore','IDEWorkspaceChecks.plist'})
     image = path.suffix == '.png' and path.parent == PurePosixPath('docs/images')
-    require(name in SPECIAL or path.suffix in TEXT or image, 'unexpected public file type')
+    image = image or bool(MOBILE_ICON.fullmatch(relative))
+    require(name in SPECIAL or path.suffix in TEXT or image or platform, 'unexpected public file type')
     require(not name.lower().endswith(('.wxt.json', '.key.json', '.env.json'))
             and not set(path.parts) & {'target', 'data', 'secrets', '.wenxingtu'},
             'private data or build output')

@@ -1,12 +1,6 @@
 //! Desktop host. Only an explicitly authorized chat or check may contact DeepSeek.
-mod chat;
-mod demo;
-mod options;
-mod terminal;
-
-use std::{error::Error, ffi::OsString, process::ExitCode};
-
-type AppResult<T> = Result<T, Box<dyn Error>>;
+use std::{ffi::OsString, process::ExitCode};
+use wxt_host::{Options, run, run_demo};
 const HELP: &str = include_str!("../../../resources/locales/zh-CN-help.txt");
 
 #[tokio::main(flavor = "current_thread")]
@@ -29,8 +23,8 @@ async fn main() -> ExitCode {
             println!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        [a] if a == "demo" => demo::run(false).await,
-        [a, b] if a == "demo" && b == "cancel" => demo::run(true).await,
+        [a] if a == "demo" => run_demo(false).await,
+        [a, b] if a == "demo" && b == "cancel" => run_demo(true).await,
         [mode, rest @ ..] if mode == "chat" || mode == "check" || mode == "web" => {
             let web = mode == "web";
             // A directory alone is not a model choice or permission to send.
@@ -43,8 +37,8 @@ async fn main() -> ExitCode {
                 } else {
                     rest
                 };
-            match options::Options::parse(rest, mode == "check") {
-                Ok(settings) => chat::run(settings, web).await,
+            match Options::parse(rest, mode == "check") {
+                Ok(settings) => run(settings, web).await,
                 Err(message) => {
                     eprintln!("{message}\n{HELP}");
                     return ExitCode::from(2);

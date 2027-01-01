@@ -5,6 +5,7 @@ use crate::*;
 use std::collections::BTreeMap;
 
 mod additions;
+mod attribution;
 mod buoyancy;
 pub(crate) mod phrases;
 mod topics;
@@ -367,7 +368,23 @@ fn analyze(raw: &str, role: Source, prior_hint: bool, edition: Edition) -> Vec<E
 /// Extract local candidates from one saved exchange. An empty answer provides
 /// no teacher observations. The caller must not pass draft or hidden text.
 pub fn extract(question: &str, answer: &str, prior_hint: bool) -> Vec<Evidence> {
-    exchange(question, answer, prior_hint, Edition::Current)
+    if question.trim_start().starts_with(SUGGESTED) {
+        return analyze(answer, Source::Teacher, false, Edition::Current);
+    }
+    let mut hits = analyze(question, Source::Student, prior_hint, Edition::Current);
+    attribution::limit(question, &mut hits);
+    hits.extend(analyze(answer, Source::Teacher, false, Edition::Current));
+    hits
+}
+
+/// Original catalog-3 / extractor-5 semantics for validating archived
+/// observations only. Never apply current authorship rules to old wire data.
+pub fn extract_v3(question: &str, answer: &str, prior_hint: bool) -> Vec<Evidence> {
+    let mut items = exchange(question, answer, prior_hint, Edition::Current);
+    for e in &mut items {
+        e.extractor_version = 5;
+    }
+    items
 }
 
 /// Frozen final v1 pipeline for validating historical archives only. Its

@@ -133,8 +133,11 @@ fn scope(text: &str) -> Vec<Teacher> {
             }
         }
     }
-    if any(text, "不讲诗意|跳过诗意|不分析诗句") {
+    if any(text, "不讲诗|跳过诗意|不分析诗句") {
         skipped.push(LANGUAGE);
+    }
+    if declined(text, "算术") {
+        skipped.push(MATH);
     }
     // A restriction on one sub-question must not silence a second one.
     if ["只讲诗意", "只谈诗意", "只分析诗意", "只聊修辞", "只讲修辞"]
@@ -172,12 +175,16 @@ fn scope(text: &str) -> Vec<Teacher> {
 fn explicit(s: &str, t: Teacher) -> bool {
     s.match_indices(t.subject).any(|(i, _)| {
         let (before, rest) = s.split_at(i);
-        starts(&rest[t.subject.len()..], "老师|角度|方面|视角|知识")
-            || before.ends_with('从')
-                && starts(
-                    &rest[t.subject.len()..],
-                    "上看|上说|来说|来看|来讲|出发|的角度",
-                )
+        let after = &rest[t.subject.len()..];
+        let clause = after
+            .split(['，', '。', '？', '！', ',', '?', '!', '；', ';'])
+            .next()
+            .unwrap_or(after);
+        starts(after, "老师|角度|的角度|方面|视角|知识")
+            || (before.ends_with('从') || before.ends_with('用'))
+                && starts(after, "上看|上说|来说|来看|来讲|出发|的角度")
+            || starts(after, "和|与|、|及")
+                && any(clause, "角度|方面|视角|来看|来说|来讲|出发|老师")
             || ["只讲", "只说", "只谈", "只从", "只想听"]
                 .iter()
                 .any(|prefix| before.ends_with(prefix))
@@ -237,6 +244,17 @@ fn area_task(s: &str) -> bool {
 // arithmetic in the same question eligible for its own guide.
 fn arithmetic(s: &str) -> bool {
     let numbers = s.chars().any(|c| c.is_ascii_digit());
+    // Two fractions joined by a spoken operator, not an isolated date or URL.
+    let fraction = |term: &str| {
+        term.as_bytes()
+            .windows(3)
+            .any(|w| w[1] == b'/' && w[0].is_ascii_digit() && w[2].is_ascii_digit())
+    };
+    if s.split_once(['加', '减', '乘', '除'])
+        .is_some_and(|(a, b)| fraction(a) && fraction(b))
+    {
+        return true;
+    }
     let speed = any(s, "速度|速率|时速") && any(s, "时间|用时");
     s.match_indices("除以")
         .chain(s.match_indices(['+', '×', '÷', '=']).filter(|_| numbers))
@@ -282,8 +300,9 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
         "诗|詩|李白|杜甫|苏轼|静夜思|望庐山瀑布|明月几时有|邀明月|对影成三人|舉杯邀|月下独酌|一去二三里|烟村四五家|大漠孤烟直|长河落日圆|poem|poetry",
     );
     let phase = has(
-        "月相|月食|月蝕|月蚀|阴晴圆缺|圆缺|有时圆|月亮变弯|月牙|上弦月|满月时|月圆时|月亮最圆|月亮圆|满月的位置|lunar eclipse|moon phase|phases of the moon",
-    );
+        "月相|月食|月蝕|月蚀|阴晴圆缺|圆缺|月亮变弯|月牙|上弦月|满月时|月圆时|月亮最圆|月亮圆|满月的位置|lunar eclipse|moon phase|phases of the moon",
+    ) || has("月亮|月儿|月球")
+        && has("有时圆|有时候圆|有时弯|有时候弯|像小船|一会儿圆");
     let structure = has("桁架|桥梁|造桥|船体结构|桥墩|建筑结构|结构设计");
     let era = has(
         "哪个朝代|什么时候发明|谁发明|发明于|古代|古人|唐代|唐朝|宋朝|历史上|史实|历史背景|朝代|哪一年发明",
@@ -410,10 +429,22 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
         }
         PHYSICS
             if literal
+                && has("车|船|跑步|两人")
+                && (has("参照物|相对速度|相对运动")
+                    || has("追赶|追及|追上|赶上")
+                        && has("匀速|同向|每秒|每小时|速度|车速|船速|一样快|同速|间隔")) =>
+        {
+            Some("相对运动与间距变化")
+        }
+        PHYSICS if literal && has("船身|船帆|帆船") && has("近大远小|先看不见|先消失") => {
+            Some("视角变化与视线遮挡")
+        }
+        PHYSICS
+            if literal
                 && has("车厢|车内|车里|车顶|公交车|汽车|列车|火车|高铁|地铁|船舱")
                 && has("加速|减速|刹车|急停|起步|启动|匀速|转弯")
                 && (has("掉下|掉落|脱离|下落|松手|放手|抛起|抛出|跳起|水滴|小球")
-                    && has("落点|落在|落到|落哪|偏向|偏到")
+                    && has("落点|落在|落到|落哪|偏向|偏到|轨迹|往哪偏|相对车")
                     || has("前倾|后仰|向前倒|往前倒|向后倒|往后倒|倒向哪")) =>
         {
             Some("车船运动与物体的相对位置")
@@ -431,7 +462,7 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
             if literal
                 && has("海边|海岸|海面|海上|沿海|海风|陆风|湖边|湖面|湖岸")
                 && has("白天|夜里|夜晚|晚上|夜间|日间|昼夜|早晚|日夜")
-                && has("风向|风从|风往|风是从|吹向|吹往|往岸上吹|往海上吹")
+                && has("风向|风从|风往|风是从|吹向|吹往|往岸上吹|往海上吹|海风|陆风")
                 && has("为什么|为何|怎么吹|怎么变|怎么会|原因|原理|哪边|哪个方向|从哪") =>
         {
             Some("水陆温差与昼夜风向变化")
@@ -591,6 +622,7 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
             if location
                 || has("交通路线|交通线") && has("促进交流|区域往来|文化交流")
                 || has("河西走廊") && has("交通|往来|交流|通道|地形")
+                || has("绿洲") && !has("比喻|修辞|象征|寓意|童话")
                 || has("图例") && has("作用|什么用|怎么看|有哪些|表示什么|符号|地图") =>
         {
             Some("地理位置和地图信息")
@@ -751,7 +783,7 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
         }
         LANGUAGE
             if has(
-                "成语|语文|拟人|措辞|修辞|用了什么写法|采用了什么写法|表现手法|写作手法|短文|病句|段落|字义|词义|词语|标点|造句|近义词|反义词|文言|古文|对联|押韵|叙事|散文|作文|阅读理解|文中的|用了比喻|比喻句|作者|谚语|metaphor|idiom",
+                "成语|语文|拟人|小说|末尾那句|措辞|修辞|用了什么写法|采用了什么写法|表现手法|写作手法|短文|病句|段落|字义|词义|词语|标点|造句|近义词|反义词|文言|古文|对联|押韵|叙事|散文|作文|阅读理解|文中的|用了比喻|比喻句|作者|谚语|metaphor|idiom",
             ) =>
         {
             Some("语言表达与文本依据")
@@ -794,9 +826,17 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
         {
             Some("能量变化与物态")
         }
+        // In “这个改动能说明什么” the two characters span a word boundary.
+        PHYSICS
+            if s.match_indices("动能").any(|(i, _)| {
+                !s[..i].ends_with(['改', '举', '活', '行', '搅', '移', '启', '互'])
+            }) =>
+        {
+            Some("物理量及其变化规律")
+        }
         PHYSICS
             if has(
-                "惯性|牛顿第一定律|热气球|重力|引力|加速度|摩擦力|弹力|杠杆|压强|力学|磁铁|电流|电阻|电路|电压|声波|声速|声音的传播|声音是怎么|声音是怎样|声音为什么|力的作用|密度|能量守恒|动能|回声|光速|物理量|gravity|friction|force of",
+                "惯性|牛顿第一定律|热气球|重力|引力|加速度|摩擦力|弹力|杠杆|压强|力学|磁铁|电流|电阻|电路|电压|声波|声速|声音的传播|声音是怎么|声音是怎样|声音为什么|力的作用|密度|能量守恒|回声|光速|物理量|gravity|friction|force of",
             ) && !has("人口密度|细胞密度|密度图") =>
         {
             Some("物理量及其变化规律")
@@ -820,16 +860,18 @@ pub(super) fn reason(s: &str, t: Teacher) -> Option<&'static str> {
         {
             Some("几何关系与推导")
         }
-        MATH if has(
-            "分数|分子分母|分母|分之一|分之二|小数|等式|方程|函数|质数|素数|奇数|偶数|因数|加法|减法|乘法|除法|有理数|负数|平方根|数列|代数|概率|统计图|平均数|中位数|二进制|fraction|equation|probability",
-        ) || arithmetic(s) =>
+        MATH if has("分数") && !has("质量分数|体积分数|摩尔分数")
+            || has(
+                "分子分母|分母|分之一|分之二|小数|等式|方程|函数|质数|素数|奇数|偶数|因数|加法|减法|乘法|除法|有理数|负数|平方根|数列|代数|概率|统计图|平均数|中位数|二进制|fraction|equation|probability",
+            )
+            || arithmetic(s) =>
         {
             Some("运算与推理")
         }
         CHEMISTRY
             if has(
-                "化学|分子结构|水分子|原子|元素周期|化合物|溶液|溶解|酸碱|氧化|生锈|铁锈|燃烧|化合价|离子|催化剂|化学式|molecule|rusting|dissolve|chemical",
-            ) =>
+                "化学|分子结构|水分子|原子|元素周期|化合物|溶液|溶解|质量分数|摩尔分数|酸碱|氧化|生锈|铁锈|燃烧|化合价|离子|催化剂|化学式|molecule|rusting|dissolve|chemical",
+            ) || has("糖|盐|溶质") && has("溶得|能溶|溶不|溶化|溶了|饱和溶液") =>
         {
             Some("组成或物质变化")
         }
@@ -930,10 +972,19 @@ pub(super) fn select(question: &str, history: &[Exchange], picture: Option<Teach
     plan.quiet = crate::teaching::guidance::Guidance::for_turn(&full).quiet();
     let skipped = scope(&full);
     let mut overflow = Vec::new();
+    // In a calculation follow-up, 算法 may refer to a student's arithmetic
+    // rather than to a computer algorithm. Respect explicit programming cues.
+    let arithmetic = full.contains("算法")
+        && any(&full, "哪一种|哪种|我用|我的算法|我写|这么算|这种算法")
+        && !any(
+            &full,
+            "编程|计算机|程序|排序|代码|数据结构|复杂度|搜索|python",
+        )
+        && prior(history) == Some(MATH);
     let parts = units(&full);
     for (i, &q) in parts.iter().enumerate() {
         for t in ordered(q) {
-            if skipped.contains(&t) {
+            if skipped.contains(&t) || arithmetic && t == ENGINEERING {
                 continue;
             }
             let Some(reason) = reason(q, t).or_else(|| {
@@ -971,7 +1022,7 @@ pub(super) fn select(question: &str, history: &[Exchange], picture: Option<Teach
     }
     if plan.guides.is_empty()
         && !encouragement(&full)
-        && (picture.is_some() || continuing(&full))
+        && (picture.is_some() || continuing(&full) || arithmetic)
         && let Some(t) = picture.or_else(|| prior(history))
         && !skipped.contains(&t)
     {

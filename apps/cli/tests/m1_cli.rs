@@ -241,9 +241,38 @@ async fn unavailable_roles_and_model_sources_are_not_aliases_for_full_or_cloud_a
             vec!["--local", "--model", "flash"],
             vec!["--model", "ollama"],
             vec!["--offline", "--model", "other"],
+            vec!["--provider", "openai", "--key-file", SECRET, "--allow-deepseek"],
+            vec!["--provider", "anthropic", "--key-file", SECRET],
+            vec!["--provider", "gemini", "--base-url", "https://example.com", "--key-file", SECRET, "--allow-remote"],
+            vec!["--provider", "openai-compat", "--base-url", "http://example.com/v1", "--model", "m", "--key-file", SECRET, "--allow-remote"],
+            vec!["--provider", "ollama", "--model", "qwen2.5:7b"],
+            vec!["--provider", "ollama", "--model", "qwen2.5:7b", "--allow-remote"],
+            vec!["--provider", "ollama", "--base-url", "http://192.168.1.9:11434/v1", "--model", "qwen2.5:7b", "--allow-local-model"],
         ] {
             invoke(dir.path(), mode, &args, "", 2).await;
         }
     }
     assert!(fs::read_dir(dir.path()).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn local_loopback_provider_starts_without_api_key_and_shows_local_notice() {
+    let dir = tempdir().unwrap();
+    let out = invoke(
+        dir.path(),
+        "chat",
+        &[
+            "--provider",
+            "ollama",
+            "--model",
+            "qwen2.5:7b",
+            "--allow-local-model",
+        ],
+        "/profile add 小禾 6\n/model\n/usage\n/exit\n",
+        0,
+    )
+    .await;
+    assert!(out.contains("本机模型（127.0.0.1:11434）· qwen2.5:7b"));
+    assert!(out.contains("不向外部云端发送数据"));
+    assert!(out.contains("本机免费"));
 }

@@ -1,6 +1,6 @@
 //! The input thread holds no runtime or database reference. An idle read must
 //! not force a second Enter on shutdown. Only the writer owns the grant.
-use crate::{AppResult, demo::write_answer};
+use crate::{AppResult, Interrupt, demo::write_answer};
 use std::{
     io::{self, BufRead, IsTerminal, Write},
     thread,
@@ -14,19 +14,15 @@ const MAX_LINE: usize = 16 * 1024;
 
 // Keep one registration for the lifetime of the process. Switching between
 // input, model and display must never create a gap in Ctrl+C handling.
-#[cfg(unix)]
-pub type Interrupt = tokio::signal::unix::Signal;
-#[cfg(windows)]
-pub type Interrupt = tokio::signal::windows::CtrlC;
-
 pub fn interrupts() -> io::Result<Interrupt> {
     #[cfg(unix)]
     {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+            .map(Interrupt::Desktop)
     }
     #[cfg(windows)]
     {
-        tokio::signal::windows::ctrl_c()
+        tokio::signal::windows::ctrl_c().map(Interrupt::Desktop)
     }
 }
 pub enum Input {

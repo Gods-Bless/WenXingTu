@@ -56,7 +56,7 @@ def report(path):
         for mode in ['solo','joint','consult','review']:
             group = [data[f'S{i}-{mode}'] for i in range(36,46)]
             cost = sum(round(float(x)*1_000_000) for b in group
-                       for x in re.findall(r'按高峰价估算 ¥([0-9.]+)',b))
+                       for x in re.findall(r'(?:按高峰价|参考价)估算 ¥([0-9.]+)',b))
             print(mode, 'paid',sum(int(x) for b in group for x in re.findall('已确认 (\\d+) 次 · 用量',b)),
                   'cost',cost,'ready p50',percentile([int(x) for b in group
                       for x in re.findall('审核就绪 (\\d+) ms',b)],.5))

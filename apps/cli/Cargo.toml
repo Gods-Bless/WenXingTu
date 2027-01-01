@@ -9,25 +9,58 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "wxt_host"
+
+[features]
+default = ["desktop"]
+desktop = ["tokio/signal", "tokio/process", "tokio/io-util", "wxt-model/desktop", "dep:tempfile", "dep:getrandom", "dep:libc"]
+
 [[bin]]
 name = "wenxingtu"
 path = "src/main.rs"
+required-features = ["desktop"]
+
+[[example]]
+name = "compare"
+required-features = ["desktop"]
+
+[[test]]
+name = "acceptance"
+required-features = ["desktop"]
+
+[[test]]
+name = "discovery"
+required-features = ["desktop"]
+
+[[test]]
+name = "exploration"
+required-features = ["desktop"]
+
+[[test]]
+name = "m1_cli"
+required-features = ["desktop"]
+
+[[test]]
+name = "transfer"
+required-features = ["desktop"]
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-getrandom = "0.4"
+getrandom = { version = "0.4", optional = true }
 wxt-domain.workspace = true
 wxt-engine.workspace = true
 wxt-model.workspace = true
 wxt-local.workspace = true
 wxt-learning.workspace = true
-tokio = { workspace = true, features = ["signal", "process", "io-util"] }
+tokio.workspace = true
 tokio-util.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true

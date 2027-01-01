@@ -157,26 +157,40 @@ impl SqliteStore {
     /// mixed legacy store is ambiguous and must never be reclassified here.
     /// SDK hosts using arbitrary account names need not opt in.
     pub async fn ensure_mode(&self, replay: bool) -> Result<(), StoreError> {
+        let account = if replay { "offline" } else { "deepseek" };
+        self.ensure_mode_for(replay, account.to_owned()).await
+    }
+
+    /// Multi-provider CLI guard: strictly isolates `"offline"` (replay demo)
+    /// from all formal accounts (`deepseek`, `openai`, `anthropic`, `gemini`,
+    /// `openai-compat`, `local`) while allowing formal accounts to share the
+    /// same formal profile directory.
+    pub async fn ensure_mode_for(&self, replay: bool, account: String) -> Result<(), StoreError> {
+        validate_account(&account)?;
+        if replay && account != "offline" || !replay && account == "offline" {
+            return Err(StoreError::Invalid);
+        }
         self.submit(Priority::Normal, move |conn| {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let (expected, opposite) = if replay {
-                ("offline", "deepseek")
+            let conflict = if replay {
+                tx.prepare("SELECT 1 FROM account_limits WHERE account<>'offline'")?
+                    .exists([])?
+                    || tx
+                        .prepare("SELECT 1 FROM model_attempts WHERE account<>'offline'")?
+                        .exists([])?
             } else {
-                ("deepseek", "offline")
+                stored_limits(&tx, "offline")?.is_some()
+                    || tx
+                        .prepare("SELECT 1 FROM model_attempts WHERE account='offline'")?
+                        .exists([])?
             };
-            // Earlier stores can have a call ledger without a limits row.
-            // Never turn replay history into live context, or vice versa.
-            if stored_limits(&tx, opposite)?.is_some()
-                || tx
-                    .prepare("SELECT 1 FROM model_attempts WHERE account=?")?
-                    .exists([opposite])?
-            {
+            if conflict {
                 return Err(StoreError::Conflict.into());
             }
-            if stored_limits(&tx, expected)?.is_none() {
+            if stored_limits(&tx, &account)?.is_none() {
                 tx.execute(
                     "INSERT INTO account_limits(account,budget_fen,max_requests) VALUES(?,?,?)",
-                    params![expected, DEFAULT_LIMITS.0, DEFAULT_LIMITS.1],
+                    params![account, DEFAULT_LIMITS.0, DEFAULT_LIMITS.1],
                 )?;
             }
             tx.commit()?;

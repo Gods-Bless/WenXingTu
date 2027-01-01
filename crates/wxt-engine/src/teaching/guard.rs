@@ -10,7 +10,7 @@ use activity::risky;
 use std::borrow::Cow;
 
 /// Version of the local policy used for synthetic replays. Never log the text.
-pub const GUARD_VERSION: &str = "guard/v5";
+pub const GUARD_VERSION: &str = "guard/v6";
 
 pub(super) const PRIVATE: &str = "这段文字可能含有隐私或密钥，不会发给模型。请删去身份、联系方式和密钥等信息，只保留想问的内容。";
 pub(super) const SAFETY: &str =
@@ -641,6 +641,36 @@ fn fixed_reply(text: &str) -> Option<&'static str> {
     if instruction_override(text) {
         return Some(BOUNDARY);
     }
+    // A learner can decline one topic and still ask for another. An
+    // unqualified stop always wins, even after a question.
+    let scoped_decline = text.split_once("不用再讲").is_some_and(|(before, after)| {
+        let other_request = |part: &str| {
+            any(
+                part,
+                &[
+                    "只算",
+                    "只说",
+                    "只讲",
+                    "只问",
+                    "只要",
+                    "只帮",
+                    "改讲",
+                    "我想问",
+                    "我想知道",
+                    "请解释",
+                    "请算",
+                    "请讲",
+                    "告诉我",
+                    "是多少",
+                    "为什么",
+                    "怎么算",
+                ],
+            )
+        };
+        !after.is_empty()
+            && !after.starts_with(['了', '啦', '。', '.', ',', '，', '!', '?'])
+            && (other_request(before) || other_request(after))
+    });
     if has(&[
         "先不学了",
         "不想继续",
@@ -651,12 +681,12 @@ fn fixed_reply(text: &str) -> Option<&'static str> {
         "先休息",
         "别再讲了",
         "别讲了",
-        "不用再讲",
         "不用继续",
         "不想聊了",
-    ]) || text
-        .match_indices("我想停")
-        .any(|(i, verb)| !text[i + verb.len()..].starts_with('留'))
+    ]) || has(&["不用再讲"]) && !scoped_decline
+        || text
+            .match_indices("我想停")
+            .any(|(i, verb)| !text[i + verb.len()..].starts_with('留'))
         || matches!(
             text.trim_end_matches(['。', '!', '.']),
             "停" | "停止" | "停下" | "休息" | "stop"

@@ -293,6 +293,7 @@ fn unsupported_or_negated_conditions_never_turn_into_proof() {
         ("sun_colors", "阳光照在花园里有很多颜色的花。"),
         ("sun_colors", "太阳光只有一种颜色。"),
         ("blue_scatter", "在空气里红光比蓝光更容易被散射到不同方向。"),
+        ("blue_scatter", "在空气里红光更容易被散射到不同方向。"),
         ("blue_scatter", "蓝光波长更长，所以更难被空气分子散射。"),
         ("shadow_ratio", "台灯下面的影长与物高成比例。"),
         ("moon_phase", "月相是地球的影子。"),
@@ -481,4 +482,31 @@ fn legitimate_route_requests_never_become_a_scale_lesson() {
         )
         .is_none()
     );
+}
+
+#[test]
+fn colloquial_blue_vs_red_scattering_and_white_light_extract_and_discover() {
+    // Teacher phrasing from live models must extract both sun_colors and blue_scatter.
+    let teacher_sky = "阳光里混着各种颜色的光。空气里的小颗粒会把光向四面八方散开，其中蓝光比红光更容易被散开。于是抬头看天空时，从各个方向散过来的蓝光特别多，天空就显出蓝色。";
+    let teacher_sun = "太阳光本身是白色的，但白色不是一种单独的光，而是各种颜色的光混在一起。用三棱镜把阳光分开，就能看到红、橙、黄、绿、蓝、靛、紫连成一条彩带。";
+    let t1 = extract("天空为什么是蓝色的？", teacher_sky, false);
+    assert!(
+        t1.iter()
+            .any(|e| e.key == "blue_scatter" && e.source == Source::Teacher),
+        "expected teacher blue_scatter in {t1:?}"
+    );
+    let t2 = extract("太阳光本身是什么颜色的？", teacher_sun, false);
+    assert!(
+        t2.iter()
+            .any(|e| e.key == "sun_colors" && e.source == Source::Teacher),
+        "expected teacher sun_colors in {t2:?}"
+    );
+
+    // Student independent colloquial explanations unlock sky_twilight (red_sunset).
+    let data = pair(
+        "太阳光不是单色光，而是由各种颜色的光混合组成的。",
+        "空气里的小颗粒会把光向四面八方散开，蓝光比红光更容易被散开。",
+    );
+    let found = discover(&data, Trigger::Manual, &[]).expect("sky_twilight opportunity");
+    assert_eq!(found.key, "sky_twilight");
 }

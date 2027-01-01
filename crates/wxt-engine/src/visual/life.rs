@@ -124,9 +124,14 @@ fn harvest_accounts(q: &str, a: &str) -> bool {
 }
 
 fn higher_limit(a: &str) -> bool {
+    // A larger amount at an earlier time is compatible with equal plateaus.
+    let equal_limit = has(a, "上限相同|上限不变|最终一样多|最后一样多|不会让上限变高");
+
     a.split(['，','。','！','；',',','\n']).any(|s|
         has(s,"越搅越多|提高溶解度|增大溶解度|增加溶解度|溶解度变大|溶解度会变大|能溶下更多|溶解更多|能溶更多|可以溶下更多|发生了化学变化|溶得更多|溶得越多")
-        && !has(s,"不|没|无|并非|难以"))
+        && !has(s,"不|没|无|并非|难以")
+        && !(equal_limit && has(s,"同样时间内|相同时间内|短时间内|同一时刻")
+             && !has(s,"溶解度|最终|上限|最后|化学变化|越搅越多")))
 }
 
 fn plant(level: Level, wood: bool) -> Diagram {
@@ -458,6 +463,19 @@ mod tests {
         ] {
             assert!(plan(question, reversed, Level::Core).is_none());
             assert!(plan(question, a, Level::Core).is_none());
+        }
+    }
+
+    #[test]
+    fn finite_time_difference_is_not_a_higher_plateau() {
+        let answer = "搅拌使糖溶解更快。相同温度和水量下上限相同。短时间内能溶更多。";
+        assert!(plan(SUGAR, answer, Level::Core).is_some());
+        for wrong in [
+            "最后能溶更多",
+            "短时间内提高溶解度",
+            "短时间内能溶更多，最终也能溶更多",
+        ] {
+            assert!(plan(SUGAR, &format!("{answer}{wrong}"), Level::Core).is_none());
         }
     }
 

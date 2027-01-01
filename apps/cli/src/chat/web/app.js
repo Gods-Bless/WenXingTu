@@ -13,9 +13,12 @@ const pages={ask:'探索问答',map:'我的星图',history:'学习记录',settin
 let token='',seq=0,v=null,locked=false,why=false,node='',draft='',problem='',pending=0,pollError=false,stopping=0
 function head(){
   $('#nav').innerHTML=v?.profile?Object.entries(pages).map(([k,n])=>btn('page',n,k,'',0,`aria-current="${k===v.page}"`)).join(''):''
-  $('#identity').innerHTML=v?.profile?`<span class="mode-tag">${v.mode==='offline'?'离线演示':v.mode==='live'?'联网讲解':'本机管理'}</span><span class="profile-name">${esc(v.profile.name)} · ${v.profile.grade} 年级</span><span class="avatar">${esc(Array.from(v.profile.name).at(-1))}</span>`:token?mode():'本机连接'
+  const tag=v?.mode==='offline'?'离线演示':v?.mode==='local'?'本机管理':v?.service?.localModel?'本机模型':'联网讲解'
+  $('#identity').innerHTML=v?.profile?`<span class="mode-tag">${tag}</span><span class="profile-name">${esc(v.profile.name)} · ${v.profile.grade} 年级</span><span class="avatar">${esc(Array.from(v.profile.name).at(-1))}</span>`:token?mode():'本机连接'
 }
-function mode(){return v.mode==='live'?'DeepSeek · '+esc(v.model):v.mode==='local'?'本机管理':'离线演示'}
+function serviceName(){return v?.service?.name||'DeepSeek'}
+function serviceHost(){return v?.service?.host||'api.deepseek.com'}
+function mode(){return v.mode==='live'?esc(serviceName())+' · '+esc(v.model):v.mode==='local'?'本机管理':'离线演示'}
 function connect(){
   stopping=0;pollError=false
   v=null;token='';seq=0;locked=false;pending=0;resetReading()
@@ -43,12 +46,16 @@ const toggle=(op,name,on,text='',label=name)=>btn(op,name,text,'toggle',0,`aria-
 function rail(){
   const offline=v.mode==='offline'
   const titles=['蓝光散射','阳光的颜色','傍晚的光路','月光与影子','移动顶点','二分查找','搅拌与溶解']
+  const pricing=v.cost?.pricing||(offline?'offline':'estimated')
+  const cashTitle=offline?'演示用量 · 不收费':v.mode==='local'?'不会发起模型请求':pricing==='local-free'?'本机模型 · 0 费用':pricing==='provider-billed'?'本档案 · 按服务商账单':'本档案 · 费用估算'
+  const cashMain=offline?`${v.cost.calls} 次`:pricing==='local-free'?`${v.cost.calls} 次 · 0 费用`:pricing==='provider-billed'?`${v.cost.calls} 次 · ${v.cost.tokens||0} Token`:`${v.cost.calls} 次 · ${v.cost.paid}`
+  const cashSub=pricing==='provider-billed'||pricing==='local-free'?`共享剩余 ${v.cost.remaining} 次 · ${v.cost.tokensLeft??0} Token`:`共享额度剩余 ${v.cost.remaining} 次`
   return `<aside><section>${flag(mode())}
   ${v.mode!=='local'?toggle(v.recording?'private':'enable','本机记录',v.recording)+toggle('setting','允许可选拓展',v.prefs.extend,v.prefs.extend?'focus':'extend'):''}
   ${btn('switch','切换档案　↗')}</section>
   ${offline&&v.page==='ask'?`<section class="examples">${flag('体验场景')}${v.examples.map((q,i)=>`<button data-op="example" data-id="${i}"><small>0${i+1}</small>${titles[i]}</button>`).join('')}</section>`:''}
-  <section class="cash"><p class="minor">${offline?'演示用量 · 不收费':v.mode==='live'?'本档案 · 费用估算':'不会发起模型请求'}</p>
-  ${v.mode!=='local'?`<p>${v.cost.calls} 次${offline?'':' · '+v.cost.paid}</p><small>共享额度剩余 ${v.cost.remaining} 次</small>`:''}
+  <section class="cash"><p class="minor">${cashTitle}</p>
+  ${v.mode!=='local'?`<p>${cashMain}</p><small>${cashSub}</small>`:''}
   </section></aside>`
 }
 function offer(){
@@ -154,7 +161,8 @@ function setFigureQuote(reference){
 function composer(active){
   const offline=v.mode==='offline'
   const privacy=v.recording?'本机明文记录':'临时 · 不保存'
-  const status=active?`<span class="compact-mode">${offline?'离线':'联网'} · </span>`:''
+  const conn=offline?'离线':v.service?.localModel?'本机模型':'联网'
+  const status=active?`<span class="compact-mode">${conn} · </span>`:''
 
   return `<form class="compose" id="ask">${quoteBox()}
     <textarea id="question" spellcheck="false" autocomplete="off" rows="${active?1:2}" maxlength="4000" aria-label="${forking?'输入支线问题':'输入问题'}" placeholder="${forking?'写下想在支线里问的问题…':active?'接着问，或换个问题…':offline?'选择预设问题，或试试安全边界示例…':'为什么……'}"></textarea>
@@ -180,9 +188,17 @@ function ask(){
   const start=`<div class="intro">${art()}${flag(local?'本机档案':v.depth?'探索支线':'好奇心的起点')}<h1>${local?'回看自己的探索':'今天想弄懂什么？'}</h1>
     <p>${local?'可以查看星图、管理记录。当前没有接入模型。':offline?'试试预设问题。所有回答均为离线样例。':'说说你刚想到的事，或者你已经想明白的那一部分。'}</p></div>`
   if(local)return start+`<div class="actions">${action('page','我的星图','map')}${btn('page','查看记录','history')}</div>`
-  if(!offline&&!v.consent)return start+`<div class="box"><h2>开始前，确认问题发往哪里</h2>
-  <p>回答由 DeepSeek（${esc(v.model)}）生成。提问时会发送问题、必要的当前上文、年级、语言和教学偏好。仅在你主动引用图解时，附上所选示例的条件和相关事实。服务商可能处理、留存内容并收费。请勿填写个人信息。</p>
-  <p>临时模式仍会联网。默认不使用星图调整讲解，另行同意后主讲可收到一项相关知识名称与讲法建议。</p><div class="actions">${action('consent','同意本次会话联网')}${btn('page','只看星图','map')}</div></div>`
+  if(!offline&&!v.consent){
+    if(v.service?.localModel){
+      return start+`<div class="box"><h2>开始前，确认本机模型连接范围</h2>
+      <p>回答由本机模型（${esc(serviceHost())} · ${esc(v.model)}）生成。仅连接本机回环地址，不向外部云端发送数据，连接失败也不会回退到云端。提问时会向本机服务发送问题、必要的当前上文、年级、语言和教学偏好。无 API 费用。</p>
+      <p>默认不使用星图调整讲解，另行同意后主讲可收到一项相关知识名称与讲法建议。</p><div class="actions">${action('consent','同意本次会话使用本机模型')}${btn('page','只看星图','map')}</div></div>`
+    }
+    const billing=v.service?.pricing==='provider-billed'?'该模型未内置参考价表，实际费用以服务商账单为准，本机按次数与 Token 上限控制。':'服务商可能处理、留存内容并收费。请勿填写个人信息。'
+    return start+`<div class="box"><h2>开始前，确认问题发往哪里</h2>
+    <p>回答由 ${esc(serviceName())}（${esc(serviceHost())} · ${esc(v.model)}）生成。提问时会发送问题、必要的当前上文、年级、语言和教学偏好。仅在你主动引用图解时，附上所选示例的条件和相关事实。${billing}</p>
+    <p>临时模式仍会联网。默认不使用星图调整讲解，另行同意后主讲可收到一项相关知识名称与讲法建议。</p><div class="actions">${action('consent','同意本次会话联网')}${btn('page','只看星图','map')}</div></div>`
+  }
   if(v.turns.length)return thread()
   // The first answer in a new branch can fail before a turn is confirmed.
   const back=v.depth?btn('leaveBranch',v.depth===1?'← 回到原题':'← 回到上一级','','sub'):''
@@ -279,7 +295,18 @@ function settings(){
     const [name,remit='']=line.split('　')
     return `<div class="roster-row"><strong>${esc(name)}</strong><span>${esc(remit)}</span></div>`
   }).join(''):''
-  return `${flag('此档案的选择')}<h1>按你喜欢的节奏</h1>
+    const pricing=c.pricing||(v.mode==='offline'?'offline':'estimated')
+    const usageHeading=v.mode==='offline'?'模拟用量 · 不收费':pricing==='local-free'?'本机模型用量 · 0 费用':pricing==='provider-billed'?'用量统计 · 按服务商账单':'用量与费用估算'
+    const usageLine1=pricing==='estimated'||v.mode==='offline'
+      ?`本档案已确认 ${c.calls} 次 · ${c.paid}，待核对 ${c.pending} 次，预留 ${c.reserved} 次。`
+      :`本档案已确认 ${c.calls} 次 · ${c.tokens||0} Token，待核对 ${c.pending} 次，预留 ${c.reserved} 次。`
+    const usageLine2=pricing==='estimated'||v.mode==='offline'
+      ?`共享额度剩余 ${c.remaining} 次 · ${c.left}`
+      :`共享剩余 ${c.remaining} 次 · 剩余 Token 上限 ${c.tokensLeft??0}`
+    const usageHint=pricing==='local-free'
+      ?'仅连接本机回环地址，无 API 费用。导出或跨设备迁移个人知识包可在终端 CLI 使用 /export 与 /import 完成。'
+      :'实际费用以服务商账单为准。API 密钥只由启动程序读取。导出或跨设备迁移个人知识包目前可在终端 CLI 使用 /export 与 /import 完成。'
+    return `${flag('此档案的选择')}<h1>按你喜欢的节奏</h1>
     ${setting('所在年级','作为讲解深度的初始参考，随时可以调整。',`<select aria-label="所在年级" id="gradeSetting">${grades}</select>`)}
     ${setting('教学配图','在本机绘图和操作，不增加模型调用。纯文字会清除草稿中的图解引用。切换档案或重启服务后恢复智能配图。',`<select aria-label="教学配图" id="pictures">${Object.entries({auto:'智能配图',manual:'按需配图',off:'纯文字'}).map(([key,label])=>`<option value="${key}" ${key===v.pictures?'selected':''}>${label}</option>`).join('')}</select>`)}
     ${setting('简短讲解','简答时不会自动邀请拓展。',toggle('setting',p.brief?'已开启':'已关闭',p.brief,p.brief?'normal':'brief','简短讲解'))}
@@ -290,10 +317,10 @@ function settings(){
     ${roster?`<details class="details-panel"><summary>认识九位学科指导者</summary><div class="roster">${roster}</div></details>`:''}
     <details class="details-panel"><summary>家长与服务详情（协作模式、用量与迁移）</summary>
     ${v.mode==='local'?'':setting('指导者协作','本次会话有效。额外的模型请求可能产生费用。',`<select aria-label="指导者协作" id="team">${Object.entries(teams).map(([k,name])=>`<option value="${k}" ${k===p.team?'selected':''}>${name}</option>`).join('')}</select>`,'stack')}
-    <div class="box">${flag(mode())}<h2>${v.mode==='offline'?'模拟用量 · 不收费':'用量与费用估算'}</h2>
-    <p>本档案已确认 ${c.calls} 次 · ${c.paid}，待核对 ${c.pending} 次，预留 ${c.reserved} 次。</p>
-    <p>共享额度剩余 ${c.remaining} 次 · ${c.left}</p>
-    <p class="minor">实际费用以服务商账单为准。API 密钥只由启动程序读取。导出或跨设备迁移个人知识包目前可在终端 CLI 使用 /export 与 /import 完成。</p></div></details>`
+    <div class="box">${flag(mode())}<h2>${usageHeading}</h2>
+    <p>${usageLine1}</p>
+    <p>${usageLine2}</p>
+    <p class="minor">${usageHint}</p></div></details>`
 }
 function detail(){
   const r=v.detail,d=$('#detail')
@@ -302,7 +329,7 @@ function detail(){
   const resumeAction=v.mode==='live'&&!v.consent
     ?'<p class="minor">想接着聊，请先回到探索问答确认本次联网。</p>'
     :action('resumePreview','接着这条继续聊','',r.id)
-  const resumeBlock=v.resuming?`<div class="notice">${v.resumeTruncated?'仅恢复此分支最近可用的':'将恢复此分支的'} ${v.resuming.length} 轮。确认后会替换当前对话并清空未发送的草稿，记录模式不变。${v.mode==='live'?'下次提问时，DeepSeek 可能收到这些记录的必要内容。':''}
+  const resumeBlock=v.resuming?`<div class="notice">${v.resumeTruncated?'仅恢复此分支最近可用的':'将恢复此分支的'} ${v.resuming.length} 轮。确认后会替换当前对话并清空未发送的草稿，记录模式不变。${v.mode==='live'?'下次提问时，'+esc(serviceName())+' 可能收到这些记录的必要内容。':''}
     <ul>${v.resuming.map(x=>`<li>#${x.id}　${esc(x.question)}</li>`).join('')}</ul></div>
     <div class="actions">${action('resume','确认接着聊','',r.id)}${btn('detail','取消','','',r.id)}</div>`:''
   const deleteBlock=v.deleting?`<div class="notice">将删除这条问答和对应证据。${v.deleting.length?'涉及 '+v.deleting.map(esc).join('、')+'。':''}失去依据的联系会撤回，当前上文和草稿将清空并停止记录。已产生的费用、备份和服务商留存不受影响。</div>

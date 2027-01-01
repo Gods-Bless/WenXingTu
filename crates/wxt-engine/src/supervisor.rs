@@ -160,10 +160,19 @@ async fn reserve(
         (Some(authorized), Some(deployment))
             if authorized == student && deployment == config.model =>
         {
-            model
-                .max_cost_micros(input_tokens, output_tokens)
-                .filter(|n| *n > 0)
-                .ok_or(EngineError::Unauthorized)?
+            match model.pricing_mode() {
+                crate::provider::PricingMode::Estimated => model
+                    .max_cost_micros(input_tokens, output_tokens)
+                    .filter(|n| *n > 0)
+                    .ok_or(EngineError::Unauthorized)?,
+                crate::provider::PricingMode::ProviderBilled
+                | crate::provider::PricingMode::LocalFree => {
+                    if !crate::pricing_authorized(model, config) {
+                        return Err(EngineError::Unauthorized);
+                    }
+                    0
+                }
+            }
         }
         _ => return Err(EngineError::Unauthorized),
     };

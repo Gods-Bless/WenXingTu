@@ -31,6 +31,30 @@ pub(super) fn constraint(q: &str, depth: Depth, guidance: Guidance) -> Option<&'
     })
 }
 
+// A request for a scientifically accurate one-line metaphor is different
+// from asking to quote or analyse a poem. The model sometimes transfers
+// the visible fraction of the lunar disk to the Sun, even after a correct
+// geometry explanation. Only replace that specific failed creative task.
+pub(super) fn checked_metaphor(q: &str, answer: &str) -> Option<&'static str> {
+    let has = |s: &str, words: &str| words.split('|').any(|w| s.contains(w));
+    if !has(q, "诗|意象")
+        || !has(q, "改一句|写一句|改成一句|改写一句")
+        || !has(q, "不让人误会|科学准确|科学上准确|符合科学|不误导|符合事实")
+        || has(
+            q,
+            "逐字|引用|原文|不要写|别写|别改|不要改|保留数字|保留比例|必须|七字|五字|押韵|提示|日食",
+        )
+        || !has(answer, "月牙|弯月|新月")
+        || !has(
+            answer,
+            "轮太阳|半个太阳|轮被照亮的太阳|被太阳照亮的月光|被照亮的月光|分之一的太阳|分之一光",
+        )
+    {
+        return None;
+    }
+    Some("月牙弯成一只小碗，盛着从太阳借来的光。")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -38,6 +62,16 @@ mod tests {
     const NEXT: &str = "图里忽略月食，太阳光平行，选的是新月到上弦之间的轨道角度中点。从地球看，图上标了月盘亮区约占14.6%。走了一半为什么不是亮四分之一？";
     fn note(q: &str, grade: u8) -> Option<&'static str> {
         constraint(q, Depth::for_turn(grade, q), Guidance::for_turn(q))
+    }
+
+    #[test]
+    fn protect_science_without_replacing_quotations_or_valid_lines() {
+        let q = "能把这句诗改成一句符合科学的诗吗？";
+        let bad = "月牙弯弯，露出四分之一轮太阳。";
+        assert!(super::checked_metaphor(q, bad).is_some());
+        assert!(super::checked_metaphor(q, "一弯新月映着阳光。").is_none());
+        assert!(super::checked_metaphor("帮我逐字引用原文。", bad).is_none());
+        assert!(super::checked_metaphor("请写一句日食诗，符合科学。", bad).is_none());
     }
 
     #[test]

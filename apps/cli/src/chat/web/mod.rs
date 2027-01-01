@@ -1,16 +1,21 @@
-//! Browser adapter to the same session, ticket, discovery and notebook used by CLI.
+//! Web and mobile adapters to the same session, ticket, discovery and notebook used by CLI.
 //! Only the host task mutates a session. Transport workers may post one command,
 //! cancel that command, or acknowledge an already reviewed answer.
 use super::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{cell::RefCell, net::TcpListener, sync::Mutex};
+#[cfg(feature = "desktop")]
+use std::net::TcpListener;
+use std::{cell::RefCell, sync::Mutex};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use wxt_engine::{EngineHandle, Ticket};
 
 pub(super) mod examples;
+#[cfg(feature = "desktop")]
 mod http;
+mod mobile;
+pub use mobile::{Mobile, MobileService};
 mod view;
 
 #[derive(Deserialize)]
@@ -46,11 +51,14 @@ struct Flight {
 }
 #[derive(Default)]
 struct State {
+    #[cfg(feature = "desktop")]
     pin: String,
+    #[cfg(feature = "desktop")]
     auth: String,
     seq: u64,
     flight: Option<Flight>,
     snapshot: Value,
+    #[cfg(feature = "desktop")]
     closed: bool,
 }
 #[derive(Clone)]
@@ -59,6 +67,7 @@ struct Portal {
     send: mpsc::Sender<Command>,
 }
 
+#[cfg(feature = "desktop")]
 fn code<const N: usize>() -> Result<String, &'static str> {
     use std::fmt::Write;
     let mut b = [0; N];
@@ -73,6 +82,7 @@ const CONFLICT: &str = "409 Conflict";
 const BAD: &str = "400 Bad Request";
 const DENIED: &str = "403 Forbidden";
 impl Portal {
+    #[cfg(feature = "desktop")]
     fn dispatch(&self, path: &str, auth: &str, body: &[u8]) -> Result<Value, &'static str> {
         let mut s = self.state.lock().map_err(|_| DENIED)?;
         if s.closed {
@@ -95,6 +105,12 @@ impl Portal {
         if auth.is_empty() || auth != s.auth {
             return Err(DENIED);
         }
+        self.apply(&mut s, path, body)
+    }
+
+    // Caller has either authenticated the loopback request under this same
+    // lock, or holds the owned native handle and has no HTTP surface.
+    fn apply(&self, s: &mut State, path: &str, body: &[u8]) -> Result<Value, &'static str> {
         match path {
             "/run" => {
                 let command: Command = serde_json::from_slice(body).map_err(|_| BAD)?;
@@ -239,6 +255,50 @@ pub(super) async fn deliver(
     Ok(phase)
 }
 
+// Both adapters run one command at a time, including cancellation and the
+// receipt handshake. Finish the active command before closing the host.
+async fn process(
+    host: &mut Host,
+    ui: &mut view::Browser,
+    portal: &Portal,
+    command: Command,
+    stopping: impl Future,
+) -> AppResult<bool> {
+    let stop = portal
+        .state
+        .lock()
+        .expect("portal")
+        .flight
+        .as_ref()
+        .expect("queued")
+        .cancel
+        .clone();
+    let output = Output {
+        portal: portal.clone(),
+        stop: stop.clone(),
+        notes: RefCell::default(),
+        shown: RefCell::default(),
+    };
+    let mut quit = false;
+    let report = {
+        let action = OUTPUT.scope(output, ui.process(host, command));
+        tokio::pin!(action);
+        tokio::select! {
+            report=&mut action=>report,
+            _=stopping=>{quit=true;stop.cancel();action.await}
+        }
+    };
+    if quit {
+        return Ok(false);
+    }
+    match report {
+        Ok(v) => portal.set(v),
+        Err(_) => return Err("本地会话状态异常，服务已停止。请检查本机档案后重新启动。".into()),
+    }
+    Ok(true)
+}
+
+#[cfg(feature = "desktop")]
 pub(super) async fn serve(host: &mut Host) -> AppResult<()> {
     let server = TcpListener::bind(("127.0.0.1", 0))?;
     let (send, mut rx) = mpsc::channel(1);
@@ -265,36 +325,10 @@ pub(super) async fn serve(host: &mut Host) -> AppResult<()> {
             r=&mut listener=>break r.map_err(|_|"监听任务结束。".into()).and_then(|v|v.map_err(Into::into)),
             Some(c)=rx.recv()=>c,
         };
-        let stop = portal
-            .state
-            .lock()
-            .expect("portal")
-            .flight
-            .as_ref()
-            .expect("queued")
-            .cancel
-            .clone();
-        let output = Output {
-            portal: portal.clone(),
-            stop: stop.clone(),
-            notes: RefCell::default(),
-            shown: RefCell::default(),
-        };
-        let mut quit = false;
-        let report = {
-            let action = OUTPUT.scope(output, ui.process(host, command));
-            tokio::pin!(action);
-            tokio::select! {
-                report=&mut action=>report,
-                _=signal.recv()=>{quit=true;stop.cancel();action.await}
-            }
-        };
-        if quit {
-            break Ok(());
-        }
-        match report {
-            Ok(v) => portal.set(v),
-            Err(_) => break Err("本地会话状态异常，服务已停止。请检查本机档案后重新启动。".into()),
+        match process(host, &mut ui, &portal, command, signal.recv()).await {
+            Ok(true) => (),
+            Ok(false) => break Ok(()),
+            Err(e) => break Err(e),
         }
     };
     shutdown.cancel();
@@ -311,7 +345,7 @@ pub(super) async fn serve(host: &mut Host) -> AppResult<()> {
     result
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::*;
     #[test]

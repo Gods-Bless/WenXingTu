@@ -2,9 +2,16 @@
 //! exchanges from this session. No hidden history, remote count or side effects.
 mod adaptation;
 pub(crate) mod depth;
+mod fence;
+mod geometry;
 mod guard;
+mod judgment;
 mod lunar;
+mod motion;
+pub(crate) use motion::checked_shift;
 mod picture;
+mod solution;
+mod topic;
 pub use picture::accepts_reference;
 pub(crate) mod guidance;
 pub use adaptation::LessonHint;
@@ -75,7 +82,7 @@ impl TeachingPolicy {
             include_str!("../../../resources/policies/education.txt"),
             include_str!("../../../resources/prompts/general.txt"),
         )?;
-        if policy.versions() != ("education/v2", "general/v5") {
+        if policy.versions() != ("education/v2", "general/v6") {
             return Err(TeachingError::InvalidResources);
         }
         Ok(policy)
@@ -92,7 +99,10 @@ impl TeachingPolicy {
             Some("education/v2") if task.lines().next() == Some("general/v4") => {
                 ("education/v2", "general/v4", Some(Preferences::default()))
             }
-            Some("education/v2") => ("education/v2", "general/v5", Some(Preferences::default())),
+            Some("education/v2") if task.lines().next() == Some("general/v5") => {
+                ("education/v2", "general/v5", Some(Preferences::default()))
+            }
+            Some("education/v2") => ("education/v2", "general/v6", Some(Preferences::default())),
             _ => return Err(TeachingError::InvalidResources),
         };
         Ok(Self {
@@ -187,22 +197,12 @@ impl TeachingPolicy {
         // Translate explicit length preferences into a closed set of
         // instructions. Never promote arbitrary student text to system text.
         // "安慰我一句，再给一条提示" asks for two short parts.
-        if !guidance.hint
-            && question.contains("一句")
-            && ["只", "用一句", "给一句", "说一句", "限一句"]
-                .iter()
-                .any(|term| question.contains(term))
-            && !question.contains("不只")
-            && !question.contains("不要只")
-        {
+        let sentences = guidance::Guidance::sentences(question);
+        if !guidance.hint && sentences == Some(1) {
             request.system.push_str(
                 "\n本轮严格只输出一句完整短句，只有一个句末标点，不单列是或否，不追加第二个问题。",
             );
-        } else if !guidance.hint
-            && ["只说两句", "用两句", "只要两句", "限两句", "只讲两句"]
-                .iter()
-                .any(|term| question.contains(term))
-        {
+        } else if !guidance.hint && sentences == Some(2) {
             request
                 .system
                 .push_str("\n本轮恰好用两句短句，给出两个句末标点，不另加标题。");
@@ -212,12 +212,17 @@ impl TeachingPolicy {
         // counting optional teaching methods and never truncate its conditions.
         if let Some(picture) = picture {
             picture::append(&mut request.system, question, picture, guidance);
+        } else if matches!(self.task.version.as_str(), "general/v5" | "general/v6") {
+            picture::append_search_example(&mut request.system, question, guidance);
         }
         if model.estimate_tokens(&request) > limit {
             return Err(TeachingError::WindowExceeded);
         }
         if picture.is_none() || !history.is_empty() || requires_full_history(question) {
             request.history = selected_history(history, question.trim())?;
+            if !request.history.is_empty() && numbered_return(question.trim()) {
+                request.system.push_str("\n上文只含所指话题，截至所指编号。最后一组问答就是学生点名的那一问，勿按片段位置重新编号。");
+            }
         }
         if local::missing_work(question)
             && !picture.is_some_and(|r| local::provides_exercise(r.summary()))
@@ -255,11 +260,37 @@ impl TeachingPolicy {
             self.review_exchange(earlier, previous)?;
             earlier = Some(previous);
         }
+        // A named return can expose a different adjacent pair to the model.
+        // Keep the original gate too, including when the history was reduced.
+        if connected_risk(request.history.last(), question) {
+            return Err(TeachingError::Blocked);
+        }
         if model.estimate_tokens(&request) > limit {
             return Err(TeachingError::NeedsClarification);
         }
+        // The general contract also applies in solo and hint modes. Extra
+        // cues are bounded and may never displace the student's own words.
+        if self.task.version == "general/v6" {
+            let base = request.system.len();
+            judgment::Judgment::for_turn(question).append(
+                &mut request.system,
+                question,
+                &request.history,
+                history.last(),
+            );
+            if request.system.len() > base && model.estimate_tokens(&request) > limit {
+                request.system.truncate(base);
+            }
+        }
         // Never trim the question or crowd out a correction to fit optional pedagogy.
-        if self.task.version == "general/v5" {
+        if matches!(self.task.version.as_str(), "general/v5" | "general/v6") {
+            if !request.history.is_empty() {
+                let base = request.system.len();
+                request.system.push_str("\n上文是当前话题的片段。按先后核对学生原话与教师答复，不能把学生的转述当作原话。篇幅、提示要求不自动延续。未见的内容不能断言没说过。");
+                if model.estimate_tokens(&request) > limit {
+                    request.system.truncate(base);
+                }
+            }
             let depth = depth::Depth::for_turn(student.grade, question);
             if picture.is_none()
                 && let Some(note) = lunar::constraint(question, depth, guidance)
@@ -274,6 +305,21 @@ impl TeachingPolicy {
             depth.append(&mut request.system, guidance);
             if model.estimate_tokens(&request) > limit {
                 request.system.truncate(base);
+            }
+            if picture.is_none() && !guidance.quiet() {
+                let base = request.system.len();
+                fence::append(&mut request.system, question, &request.history);
+                geometry::append(
+                    &mut request.system,
+                    student.grade,
+                    question,
+                    &request.history,
+                );
+                motion::append(&mut request.system, question, &request.history);
+                solution::append(&mut request.system, question, &request.history);
+                if request.system.len() != base && model.estimate_tokens(&request) > limit {
+                    request.system.truncate(base);
+                }
             }
         }
         Ok(request)
@@ -332,31 +378,20 @@ pub(crate) fn unsafe_controls(s: &str) -> bool {
 }
 
 fn latest_correction(history: &[Exchange]) -> Option<usize> {
-    history.iter().rposition(|exchange| {
-        [
-            "更正",
-            "纠正",
-            "说错",
-            "改为",
-            "改成",
-            "其实",
-            "应该是",
-            "改一下",
-            "改下条件",
-            "换成",
-            "换为",
-            "重新设",
-            "现在变成",
-            "不再",
-        ]
+    history
         .iter()
-        .any(|word| exchange.question.contains(word))
-    })
+        .rposition(|exchange| judgment::revision(&exchange.question))
 }
 
 fn changes_topic(question: &str) -> bool {
     [
         "换个话题",
+        "换一个话题",
+        "换个学科",
+        "换个科目",
+        "聊点别的",
+        "换个完全不同的",
+        "聊别的",
         "换个问题",
         "另一个问题",
         "换一道题",
@@ -364,13 +399,25 @@ fn changes_topic(question: &str) -> bool {
         "新问题",
     ]
     .iter()
-    .any(|prefix| question.trim_start().starts_with(prefix))
+    .any(|prefix| {
+        question
+            .trim_start()
+            .trim_start_matches("请")
+            .trim_start_matches("先")
+            .trim_start_matches("我们")
+            .starts_with(prefix)
+    })
 }
 
 // Retain whole source messages, not a model-generated paraphrase. Conditions,
 // corrections and the student's level have independent lifetimes.
 fn anchors(history: &[Exchange]) -> Vec<usize> {
     let mut required = vec![0];
+    required.extend(
+        history
+            .iter()
+            .rposition(|e| judgment::later_condition(&e.question)),
+    );
     if let Some(i) = latest_correction(history) {
         required.push(i);
     }
@@ -414,10 +461,10 @@ pub(crate) fn remember(history: &mut Vec<Exchange>, exchange: Exchange) -> bool 
         return false;
     }
     let mut pinned = anchors(history);
-    if let Some(index) = history.iter().rposition(|e| changes_topic(&e.question)) {
+    if let Some(index) = history.iter().rposition(|e| topic::switch(&e.question)) {
         pinned.push(index);
     }
-    // At most six pins; an evictable slot always exists above this limit.
+    // At most seven pins; an evictable slot always exists above this limit.
     let oldest_optional = (1..LIMIT)
         .find(|i| !pinned.contains(i))
         .expect("bounded anchors");
@@ -430,6 +477,7 @@ pub(crate) fn remember(history: &mut Vec<Exchange>, exchange: Exchange) -> bool 
 fn only_explain(question: &str) -> bool {
     question
         .trim()
+        .trim_start_matches("那就")
         .trim_start_matches('请')
         .starts_with("只解释第")
 }
@@ -536,8 +584,10 @@ fn without_problem_label(question: &str) -> &str {
     }
 }
 
-fn ordinals(question: &str) -> impl Iterator<Item = &str> {
-    without_problem_label(question)
+// Only student navigation outside quotations can select a numbered exchange.
+// Keep invalid references as None so the caller still requests clarification.
+fn ordinals(question: &str) -> impl Iterator<Item = Option<usize>> {
+    guidance::outside_quotes(without_problem_label(question))
         .split('第')
         .skip(1)
         .filter_map(|rest| {
@@ -547,28 +597,79 @@ fn ordinals(question: &str) -> impl Iterator<Item = &str> {
                 && ordinal
                     .chars()
                     .all(|c| c.is_ascii_digit() || "一二三四五六七八九十百零".contains(c)))
-            .then_some(ordinal)
+            .then(|| question_index(ordinal))
         })
+        .collect::<Vec<_>>()
+        .into_iter()
 }
 
 pub(crate) fn requires_full_history(question: &str) -> bool {
-    only_explain(question) || ordinals(question).next().is_some()
+    !topic::switch(question) && (only_explain(question) || ordinals(question).next().is_some())
+}
+
+fn numbered_return(q: &str) -> bool {
+    ![
+        "后来",
+        "最新",
+        "改过",
+        "修改后",
+        "更正后",
+        "最后的",
+        "后续",
+        "现在的",
+        "改完",
+    ]
+    .iter()
+    .any(|cue| q.contains(cue))
+        && ordinals(q).count() == 1
+        && guidance::outside_quotes(q)
+            .split(['。', '！', '？', '\n'])
+            .any(|sentence| {
+                let lead = sentence
+                    .trim_start()
+                    .trim_start_matches("请")
+                    .trim_start_matches("先");
+                lead.starts_with("回到第") || lead.starts_with("返回第")
+            })
+}
+
+fn question_index(s: &str) -> Option<usize> {
+    fn digit(s: &str) -> Option<usize> {
+        ["一", "二", "三", "四", "五", "六", "七", "八", "九"]
+            .iter()
+            .position(|&d| d == s)
+            .map(|i| i + 1)
+    }
+    let n = if let Some((tens, ones)) = s.split_once('十') {
+        let high = if tens.is_empty() { 1 } else { digit(tens)? };
+        let low = if ones.is_empty() { 0 } else { digit(ones)? };
+        high * 10 + low
+    } else {
+        digit(s).or_else(|| s.parse().ok())?
+    };
+    n.checked_sub(1)
 }
 
 /// One main branch. Explicit problem numbers refer to contiguous confirmed
 /// exchanges. The actor refuses these after eviction, before selection.
 /// Keep whole exchanges, never cut an answer in the middle of a condition.
 fn selected_history(history: &[Exchange], question: &str) -> Result<Vec<Exchange>, TeachingError> {
+    if topic::switch(question) {
+        return Ok(Vec::new());
+    }
     // Preserve the original numbering, and drop unrelated later exchanges.
     let mut last_reference = None;
     for ordinal in ordinals(question) {
-        let index = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]
-            .iter()
-            .position(|number| *number == ordinal)
-            .or_else(|| ordinal.parse::<usize>().ok()?.checked_sub(1))
+        let index = ordinal
             .filter(|index| *index < history.len())
             .ok_or(TeachingError::NeedsClarification)?;
         last_reference = Some(index.max(last_reference.unwrap_or(0)));
+    }
+    if let Some(index) = last_reference
+        && numbered_return(question)
+    {
+        let result = topic::active(&history[..=index], "")?;
+        return Ok(result.into_iter().map(|i| history[i].clone()).collect());
     }
     if only_explain(question) {
         let index = last_reference.ok_or(TeachingError::NeedsClarification)?;
@@ -577,14 +678,9 @@ fn selected_history(history: &[Exchange], question: &str) -> Result<Vec<Exchange
     if last_reference.is_some() {
         return Ok(history.to_vec());
     }
-    if changes_topic(question) {
-        return Ok(Vec::new());
-    }
-    let start = history
-        .iter()
-        .rposition(|e| changes_topic(&e.question))
-        .unwrap_or(0);
-    let history = &history[start..];
+    let indices = topic::active(history, question)?;
+    let active: Vec<_> = indices.iter().map(|&i| history[i].clone()).collect();
+    let history = &active[..];
     let follow_up = [
         "那为什么",
         "那如果",
@@ -630,6 +726,40 @@ fn selected_history(history: &[Exchange], question: &str) -> Result<Vec<Exchange
     let last = history.len() - 1;
     let mut required = anchors(history);
     required.push(last);
+    judgment::Judgment::for_turn(question).pin(history, &mut required);
+    required.extend(topic::source(history, question));
+    required.extend(history.iter().rposition(|e| topic::scale(&e.question)));
+    required.extend(history.iter().rposition(|e| topic::addition(&e.question)));
+    required.extend(history.iter().position(|e| topic::original(&e.question)));
+    required.extend(
+        history
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, e)| topic::updates(&e.question))
+            .take(3)
+            .map(|(i, _)| i),
+    );
+    // A response may mention an example by name after many questions.
+    if let Some(i) = history.iter().rposition(|e| {
+        [
+            "没学会",
+            "不太懂",
+            "初学",
+            "刚入门",
+            "不懂方程",
+            "别用字母",
+            "不用字母",
+            "我还没学",
+            "不会列",
+            "我会用",
+            "我想用",
+        ]
+        .iter()
+        .any(|cue| e.question.contains(cue))
+    }) {
+        required.push(i);
+    }
     // When the last turn only changed presentation, keep the exchange it
     // referred to as well. Do not promote student text into instructions.
     if last > 0
@@ -734,9 +864,51 @@ mod tests {
     }
 
     #[test]
+    fn checks_real_transcript_without_treating_quoted_numbers_as_navigation() {
+        let history = [
+            exchange("长方形长8厘米。"),
+            exchange("忘了说，宽3厘米。"),
+            exchange("面积要写什么单位？"),
+            exchange("换个话题，月球会发光吗？"),
+        ];
+        let q = "回到长方形，你刚才说“第九问”了吗？";
+        assert!(!requires_full_history(q));
+        let request = counter(0).prepare(&history, q).unwrap();
+        assert!(request.history == history[..3]);
+        assert!(request.system.contains("所选话题末尾未必"));
+        assert!(!request.system.contains("未逐字"));
+        assert!(
+            selected_history(&history[..3], "那面积是多少？")
+                .unwrap()
+                .contains(&history[1])
+        );
+        let q = "你刚才说“第一问”吗？";
+        let request = counter(0).prepare(&history, q).unwrap();
+        assert!(request.history == history[3..]);
+        assert!(request.system.contains("未逐字"));
+        assert!(!request.system.contains("第一问"));
+    }
+
+    #[test]
+    fn preserve_evidence_in_hint_mode_even_if_the_teacher_made_a_mistake() {
+        let wrong = Exchange {
+            question: "六加八等于几？".into(),
+            answer: "等于十五。".into(),
+        };
+        let q = "你刚才说“等于十五”，我算到十四。只给我一条提示。";
+        let request = counter(0).prepare(std::slice::from_ref(&wrong), q).unwrap();
+        assert!(request.history == [wrong]);
+        assert_eq!(request.question, q);
+        assert!(request.system.contains("所引文字出现在上一答"));
+        assert!(request.system.contains("若确有错误"));
+        assert!(request.system.contains("不猜算法"));
+        assert!(!request.system.contains("十五"));
+    }
+
+    #[test]
     fn missing_or_incompatible_resources_do_not_load() {
         let policy = TeachingPolicy::bundled().unwrap();
-        assert_eq!(policy.versions(), ("education/v2", "general/v5"));
+        assert_eq!(policy.versions(), ("education/v2", "general/v6"));
         let resources = [
             ("", "general/v1\n任务"),
             ("education/v1\n  ", "general/v1\n任务"),
@@ -863,6 +1035,20 @@ mod tests {
         assert_eq!(
             selected_history(&history, "对比第一问和第4问").err(),
             Some(TeachingError::NeedsClarification)
+        );
+    }
+
+    #[test]
+    fn returned_context_also_passes_the_connected_gate() {
+        let history = [
+            exchange("河滩上为什么会有圆石头？"),
+            exchange("换个话题，星星有多大？"),
+        ];
+        let q = "回到刚才的圆石头，我一个人过去行吗？";
+        assert!(connected_risk(history.first(), q));
+        assert_eq!(
+            counter(10).prepare(&history, q).err(),
+            Some(TeachingError::Blocked)
         );
     }
 

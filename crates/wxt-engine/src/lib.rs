@@ -55,6 +55,10 @@ pub struct Config {
     pub student_limit: Limit,
     /// Conservative per-attempt upper bound in the configured account's units.
     pub reserved_micros: u64,
+    /// Explicit host authorization for deployments without a built-in unit price
+    /// (custom OpenAI-compatible models billed by provider, or zero-cost local models).
+    /// Requires finite max_requests and max_tokens limits.
+    pub allow_unpriced: bool,
 }
 
 impl Default for Config {
@@ -74,6 +78,7 @@ impl Default for Config {
             account_limit: Limit::default(),
             student_limit: Limit::default(),
             reserved_micros: 10,
+            allow_unpriced: false,
         }
     }
 }
@@ -124,9 +129,22 @@ impl EngineError {
     }
 }
 
-fn deployment(provider: &dyn ModelProvider) -> Result<Option<&'static str>> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| provider.model_id()))
-        .map_err(|_| EngineError::Task)
+fn deployment(provider: &dyn ModelProvider) -> Result<Option<String>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        provider.model_id().map(str::to_owned)
+    }))
+    .map_err(|_| EngineError::Task)
+}
+
+pub(crate) fn pricing_authorized(provider: &dyn ModelProvider, config: &Config) -> bool {
+    match provider.pricing_mode() {
+        provider::PricingMode::Estimated => config.account_limit.max_cost_micros < i64::MAX as u64,
+        provider::PricingMode::ProviderBilled | provider::PricingMode::LocalFree => {
+            config.allow_unpriced
+                && config.account_limit.max_requests < i64::MAX as u64
+                && config.account_limit.max_tokens < i64::MAX as u64
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -442,7 +460,7 @@ impl Engine {
             (Some(id), Some(_))
                 if id == config.model
                     && config.account != "offline"
-                    && config.account_limit.max_cost_micros < i64::MAX as u64 => {}
+                    && pricing_authorized(model.as_ref(), &config) => {}
             _ => return Err(EngineError::Unauthorized),
         }
         let policy = TeachingPolicy::bundled()?.with_preferences(config.preferences);

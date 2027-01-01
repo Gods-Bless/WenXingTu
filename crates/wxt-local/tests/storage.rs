@@ -1015,3 +1015,22 @@ async fn historical_attempts_without_limits_cannot_be_reclassified_as_another_cl
         );
     }
 }
+
+#[tokio::test]
+async fn multiple_live_provider_accounts_coexist_but_never_mix_with_offline_replay() {
+    let dir = tempdir().unwrap();
+    let db = SqliteStore::open(dir.path()).unwrap();
+    for account in ["deepseek", "openai", "anthropic", "gemini", "openai-compat", "local"] {
+        db.ensure_mode_for(false, account.into()).await.unwrap();
+    }
+    assert_eq!(db.ensure_mode(true).await, Err(StoreError::Conflict));
+    assert_eq!(
+        db.ensure_mode_for(true, "offline".into()).await,
+        Err(StoreError::Conflict)
+    );
+    assert_eq!(
+        db.ensure_mode_for(false, "offline".into()).await,
+        Err(StoreError::Invalid)
+    );
+    db.shutdown().await.unwrap();
+}

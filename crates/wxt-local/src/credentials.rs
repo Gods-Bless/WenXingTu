@@ -33,11 +33,17 @@ fn check(metadata: &Metadata) -> Result<(), CredentialError> {
     Ok(())
 }
 
-/// Read the one explicitly selected local key file, with no path search,
+/// Read the one explicitly selected local DeepSeek key file, with no path search,
 /// fallback or mutation. The caller must choose a trusted parent directory.
 /// Accept a single line, with or without a trailing LF or CRLF.
 pub fn read_key_file(path: &Path) -> Result<Credential, CredentialError> {
+    read_key_file_for(path, "deepseek")
+}
+
+/// Read an explicitly selected local key file validated for the given provider account.
+pub fn read_key_file_for(path: &Path, account: &str) -> Result<Credential, CredentialError> {
     use CredentialError::{Invalid, Missing};
+    let account = canonical_account(account).ok_or(Invalid)?;
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -77,12 +83,47 @@ pub fn read_key_file(path: &Path) -> Result<Credential, CredentialError> {
             return Err(Invalid);
         }
     }
-    read_credential(file, Some(opened.len()))
+    read_credential(file, Some(opened.len()), account)
+}
+
+fn valid_secret_for(account: &str, key: &str) -> bool {
+    if key.len() > MAX_BYTES as usize {
+        return false;
+    }
+    match account {
+        "deepseek" | "openai" => key.strip_prefix("sk-").is_some_and(|suffix| {
+            suffix.len() >= 16
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }),
+        "anthropic" => key.strip_prefix("sk-ant-").is_some_and(|suffix| {
+            suffix.len() >= 16
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }),
+        "gemini" => key.strip_prefix("AIza").is_some_and(|suffix| {
+            suffix.len() >= 20
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }),
+        "openai-compat" | "local" => {
+            key.len() >= 16
+                && key.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(b, b'-' | b'_' | b'.' | b':' | b'+' | b'/' | b'=')
+                })
+        }
+        _ => false,
+    }
 }
 
 fn read_credential(
     reader: impl Read,
     expected_length: Option<u64>,
+    account: &str,
 ) -> Result<Credential, CredentialError> {
     use CredentialError::Invalid;
     let mut key = String::with_capacity(MAX_BYTES as usize + 1);
@@ -99,26 +140,40 @@ fn read_credential(
             key.pop();
         }
     }
-    let suffix = key.strip_prefix("sk-").ok_or(Invalid)?;
-    if suffix.len() < 16
-        || !suffix
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    {
+    if !valid_secret_for(account, &key) {
         return Err(Invalid);
     }
     Credential::new(key)
 }
 
-/// Explicit, read-only lookup. Never enumerate, prompt on stdin, write a
-/// credential, or fall back to another source if this fails.
-/// Run before starting a session or on a blocking worker.
+/// Explicit, read-only lookup for the default DeepSeek keychain entry.
+/// Never enumerate, prompt on stdin, write a credential, or fall back to
+/// another source if this fails. Run before starting a session or on a blocking worker.
 pub fn read_keychain() -> Result<Credential, CredentialError> {
-    let mut command = platform_command().ok_or(CredentialError::Missing)?;
-    run_lookup(&mut command, Duration::from_secs(30))
+    read_keychain_for("deepseek")
 }
 
-fn platform_command() -> Option<Command> {
+/// Explicit, read-only lookup for a strictly allowlisted provider account.
+pub fn read_keychain_for(account: &str) -> Result<Credential, CredentialError> {
+    let account = canonical_account(account).ok_or(CredentialError::Missing)?;
+    let mut command = platform_command_for(account).ok_or(CredentialError::Missing)?;
+    run_lookup(&mut command, Duration::from_secs(30), account)
+}
+
+fn canonical_account(account: &str) -> Option<&'static str> {
+    match account {
+        "deepseek" => Some("deepseek"),
+        "openai" => Some("openai"),
+        "anthropic" => Some("anthropic"),
+        "gemini" => Some("gemini"),
+        "openai-compat" => Some("openai-compat"),
+        "local" => Some("local"),
+        _ => None,
+    }
+}
+
+fn platform_command_for(account: &str) -> Option<Command> {
+    let account = canonical_account(account)?;
     #[cfg(target_os = "macos")]
     {
         let mut command = Command::new("/usr/bin/security");
@@ -127,7 +182,7 @@ fn platform_command() -> Option<Command> {
             "-s",
             "wenxingtu",
             "-a",
-            "deepseek",
+            account,
             "-w",
         ]);
         Some(command)
@@ -135,27 +190,82 @@ fn platform_command() -> Option<Command> {
     #[cfg(target_os = "linux")]
     {
         let mut command = Command::new("/usr/bin/secret-tool");
-        command.args(["lookup", "service", "wenxingtu", "account", "deepseek"]);
+        command.args(["lookup", "service", "wenxingtu", "account", account]);
         Some(command)
     }
     #[cfg(windows)]
     {
-        // Never search PATH or interpolate a resource, account or password
-        // into a script. Reject nonstandard Windows installations.
+        // Never search PATH or interpolate arbitrary strings into a script.
+        // Reject nonstandard Windows installations and use fixed scripts per account.
         if !std::env::var("SystemRoot")
             .ok()?
             .eq_ignore_ascii_case(r"C:\Windows")
         {
             return None;
         }
-        const LOOKUP: &str = r#"
+        let lookup = match account {
+            "deepseek" => {
+                r#"
             $ErrorActionPreference = 'Stop'
             $PSModuleAutoLoadingPreference = 'None'
             $vault = [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]::new()
             $entry = $vault.Retrieve('wenxingtu','deepseek')
             $entry.RetrievePassword()
             [Console]::Out.Write($entry.Password)
-        "#;
+        "#
+            }
+            "openai" => {
+                r#"
+            $ErrorActionPreference = 'Stop'
+            $PSModuleAutoLoadingPreference = 'None'
+            $vault = [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]::new()
+            $entry = $vault.Retrieve('wenxingtu','openai')
+            $entry.RetrievePassword()
+            [Console]::Out.Write($entry.Password)
+        "#
+            }
+            "anthropic" => {
+                r#"
+            $ErrorActionPreference = 'Stop'
+            $PSModuleAutoLoadingPreference = 'None'
+            $vault = [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]::new()
+            $entry = $vault.Retrieve('wenxingtu','anthropic')
+            $entry.RetrievePassword()
+            [Console]::Out.Write($entry.Password)
+        "#
+            }
+            "gemini" => {
+                r#"
+            $ErrorActionPreference = 'Stop'
+            $PSModuleAutoLoadingPreference = 'None'
+            $vault = [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]::new()
+            $entry = $vault.Retrieve('wenxingtu','gemini')
+            $entry.RetrievePassword()
+            [Console]::Out.Write($entry.Password)
+        "#
+            }
+            "openai-compat" => {
+                r#"
+            $ErrorActionPreference = 'Stop'
+            $PSModuleAutoLoadingPreference = 'None'
+            $vault = [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]::new()
+            $entry = $vault.Retrieve('wenxingtu','openai-compat')
+            $entry.RetrievePassword()
+            [Console]::Out.Write($entry.Password)
+        "#
+            }
+            "local" => {
+                r#"
+            $ErrorActionPreference = 'Stop'
+            $PSModuleAutoLoadingPreference = 'None'
+            $vault = [Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]::new()
+            $entry = $vault.Retrieve('wenxingtu','local')
+            $entry.RetrievePassword()
+            [Console]::Out.Write($entry.Password)
+        "#
+            }
+            _ => return None,
+        };
         let mut command =
             Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
         command.args([
@@ -163,17 +273,27 @@ fn platform_command() -> Option<Command> {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            LOOKUP,
+            lookup,
         ]);
         Some(command)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
+        let _ = account;
         None
     }
 }
 
-fn run_lookup(command: &mut Command, timeout: Duration) -> Result<Credential, CredentialError> {
+#[cfg(test)]
+fn platform_command() -> Option<Command> {
+    platform_command_for("deepseek")
+}
+
+fn run_lookup(
+    command: &mut Command,
+    timeout: Duration,
+    account: &str,
+) -> Result<Credential, CredentialError> {
     use CredentialError::Missing;
     // Only the login context is needed. Avoid forwarding arbitrary API keys,
     // shell hooks, provider settings or alternate library paths to the helper.
@@ -213,7 +333,7 @@ fn run_lookup(command: &mut Command, timeout: Duration) -> Result<Credential, Cr
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => {
-                return read_credential(child.stdout.take().ok_or(Missing)?, None);
+                return read_credential(child.stdout.take().ok_or(Missing)?, None, account);
             }
             Ok(Some(_)) => return Err(Missing),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
@@ -258,34 +378,66 @@ mod tests {
         // Only synthetic processes, never the real login credential store.
         let mut fake = Command::new("/usr/bin/printf");
         fake.args(["%s%s-%016d", "s", "k", "0"]);
-        let credential = run_lookup(&mut fake, Duration::from_secs(5)).unwrap();
+        let credential = run_lookup(&mut fake, Duration::from_secs(5), "deepseek").unwrap();
         assert!(credential.expose_secret() == "sk-0000000000000000");
         let mut empty = Command::new("/bin/cat");
         assert_eq!(
-            run_lookup(&mut empty, Duration::from_secs(5)).unwrap_err(),
+            run_lookup(&mut empty, Duration::from_secs(5), "deepseek").unwrap_err(),
             CredentialError::Invalid
         );
         let mut blocked = Command::new("/bin/sleep");
         blocked.arg("10");
         assert_eq!(
-            run_lookup(&mut blocked, Duration::from_millis(20)).unwrap_err(),
+            run_lookup(&mut blocked, Duration::from_millis(20), "deepseek").unwrap_err(),
             CredentialError::Missing
         );
     }
 
     #[test]
     fn synthetic_vault_response_uses_the_same_validation_as_file_import() {
-        assert!(read_credential(&b"sk-synthetic_import-only\n"[..], None).is_ok());
+        for (account, valid) in [
+            ("deepseek", &b"sk-synthetic_import-only\n"[..]),
+            ("openai", &b"sk-proj-synthetic_openai_key_12345\n"[..]),
+            ("anthropic", &b"sk-ant-api03-synthetic_claude_key_12345\r\n"[..]),
+            ("gemini", &b"AIzaSySyntheticGeminiKey1234567890"[..]),
+            ("openai-compat", &b"1234567890abcdef.SyntheticGlmSecret\n"[..]),
+        ] {
+            assert!(
+                read_credential(valid, None, account).is_ok(),
+                "{account} should accept valid format"
+            );
+        }
+        // Cross-provider key mismatch fails closed.
+        assert_eq!(
+            read_credential(&b"AIzaSySyntheticGeminiKey1234567890"[..], None, "deepseek")
+                .unwrap_err(),
+            CredentialError::Invalid
+        );
+        assert_eq!(
+            read_credential(&b"sk-synthetic_import-only"[..], None, "gemini").unwrap_err(),
+            CredentialError::Invalid
+        );
         for raw in [
             &b""[..],
             &b"sk-synthetic_import-only\nextra"[..],
             &b"bad"[..],
+            &b"key with spaces 123456"[..],
+            &b"sk-quoted\"key12345678"[..],
             &[b'x'; 513][..],
         ] {
             assert_eq!(
-                read_credential(raw, None).unwrap_err(),
+                read_credential(raw, None, "openai-compat").unwrap_err(),
                 CredentialError::Invalid
             );
+        }
+        assert!(platform_command_for("invalid-account").is_none());
+        if let Some(cmd) = platform_command_for("anthropic") {
+            let args = cmd
+                .get_args()
+                .map(|s| s.to_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(args.contains("wenxingtu") && args.contains("anthropic"));
         }
     }
 }

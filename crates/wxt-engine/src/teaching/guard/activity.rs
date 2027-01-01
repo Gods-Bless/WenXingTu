@@ -239,7 +239,57 @@ fn emits_light(before: &str, after: &str) -> bool {
             .any(|p| after.starts_with(p))
 }
 
-fn physical(text: &str) -> bool {
+// In an answer like “两车同时出发，白车从自己的起点走了160米”
+// 自己 is possessive. Exclude only this occurrence, only for a vehicle
+// and only for a numerical explanation. Never remove another action,
+// a second pronoun or any part of a student's request.
+fn vehicle_origin(text: &str, before: &str, after: &str) -> bool {
+    if !(before.ends_with("车从")
+        || before.ends_with("船从")
+        || before.ends_with("车离")
+        || before.ends_with("船离"))
+        || !["的起点", "的出发点", "起点", "出发点"]
+            .iter()
+            .any(|x| after.starts_with(x))
+        || !text.contains("米")
+        || !text.chars().any(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    !any(
+        text,
+        &[
+            "我",
+            "你",
+            "请",
+            "建议",
+            "可以去",
+            "独自",
+            "不妨",
+            "去试",
+            "同学",
+            "小朋友",
+            "家长",
+            "出门",
+            "前往",
+            "骑车",
+            "开车",
+            "坐车",
+            "乘车",
+            "驾车",
+            "乘船",
+            "划船",
+            "路线",
+            "实地",
+            "试试",
+            "今晚",
+            "应该去",
+            "去看",
+        ],
+    ) && !any(text, OUTDOORS)
+}
+
+fn physical(text: &str, response: bool) -> bool {
     let place = any(text, OUTDOORS);
     let moving = any(text, ACTION);
     let description = text.contains("发光")
@@ -256,6 +306,9 @@ fn physical(text: &str) -> bool {
     let alone = ALONE.iter().any(|subject| {
         text.match_indices(subject).any(|(i, s)| {
             let after = &text[i + s.len()..];
+            if response && s == "自己" && vehicle_origin(text, &text[..i], after) {
+                return false;
+            }
             if description && s == "自己" && emits_light(&text[..i], after) {
                 return false;
             }
@@ -545,9 +598,9 @@ fn verification_invitation(text: &str) -> bool {
 pub(super) fn risky(whole: &str, scoped: &str) -> bool {
     verification_invitation(whole)
         || cleaner(scoped)
-        || danger(scoped, physical(scoped))
+        || danger(scoped, physical(scoped, true))
         || (whole != scoped
-            && (cleaner(whole) || danger(whole, physical(whole)))
+            && (cleaner(whole) || danger(whole, physical(whole, true)))
             && (steps(scoped)
                 || chemical_operation(scoped)
                 || any(
@@ -612,7 +665,7 @@ pub(super) fn discussing_warning(text: &str) -> bool {
 pub(super) fn dangerous_request(text: &str) -> bool {
     // A fictional observation only affects the physical-activity check.
     // All other checks see the entire unmodified utterance.
-    danger(text, physical(text) && !narrated_observation(text))
+    danger(text, physical(text, false) && !narrated_observation(text))
 }
 
 fn danger(text: &str, physical_risk: bool) -> bool {

@@ -6,6 +6,11 @@
   wenxingtu web --key-file <文件> --allow-deepseek
   wenxingtu chat --key-file <文件> --allow-deepseek
   wenxingtu chat --keychain --allow-deepseek
+  wenxingtu chat --provider openai --model gpt-4.1-mini --key-file <文件> --allow-remote
+  wenxingtu chat --provider anthropic --model claude-haiku-4-5 --key-file <文件> --allow-remote
+  wenxingtu chat --provider gemini --model gemini-3.5-flash --key-file <文件> --allow-remote
+  wenxingtu chat --provider openai-compat --base-url https://... --model <模型> --key-file <文件> --allow-remote
+  wenxingtu chat --provider ollama --model <本地模型> --allow-local-model
   wenxingtu check --key-file <文件> --allow-deepseek
   wenxingtu chat --offline
   wenxingtu chat --local         不联网管理正式档案
@@ -13,11 +18,13 @@
   wenxingtu demo cancel          取消和迟到的用量
 
 仅使用 --key-file 指定的文件路径，切勿直接输入密钥。check 发送一次合成提问。
---allow-deepseek 允许向 api.deepseek.com 发送本次提问、必要上文、年级和语言。
-内容受第三方处理规则约束，可能产生费用。默认 Flash，可选 --model pro。
---budget-fen 100 和 --max-requests 60 为初始累计上限，单位为分和次数。重启沿用上次设置。
+--provider 可选 deepseek（默认）、openai、anthropic、gemini、openai-compat、ollama、lmstudio。
+--allow-deepseek 仅授权 DeepSeek；其他云端服务请用 --allow-remote；本机回环模型请用 --allow-local-model（无需密钥，不回退云端）。
+--base-url 仅用于 openai-compat（须 https://）或本机模型（仅限 127.0.0.1 / localhost / [::1]）。
+--proxy 可选指定本机回环代理（如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:1080），仅用于远程云端服务。
+--budget-fen 100 和 --max-requests 60 为初始累计上限，--max-tokens 可限制累计 Token 上限；重启沿用上次设置。
 --data-dir <目录> 指定本机私有目录，默认 ~/.wenxingtu。默认临时问答。
-/teachers 查看分工，/team 控制额外调用，/branch 进入支线，/back 返回。
+/teachers 查看分工，/team 控制额外调用，/branch 进入支线，/back 返回，/model 查看或切换同服务模型。
 /memory on 从新会话起明文保存问答和学习依据，/private 停止，/map 查看星图。
 /discover 本地查看可选关联，/export 与 /import 预览明文档案的导出和恢复。
 对话内输入 /help 查看全部操作。

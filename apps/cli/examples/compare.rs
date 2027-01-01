@@ -135,7 +135,7 @@ impl Arm {
     }
 }
 impl ModelProvider for Arm {
-    fn model_id(&self) -> Option<&'static str> {
+    fn model_id(&self) -> Option<&str> {
         self.provider.model_id()
     }
     fn capabilities(&self) -> ModelCapabilities {

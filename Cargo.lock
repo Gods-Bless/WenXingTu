@@ -537,6 +537,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wxt-mobile"
+version = "0.2.2"
+dependencies = [
+ "serde_json",
+ "wxt-cli",
+]
+
+[[package]]
 name = "wxt-model"
 version = "0.2.2"
 dependencies = [

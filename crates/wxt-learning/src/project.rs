@@ -86,7 +86,7 @@ impl Evidence {
 
     pub fn describe(&self) -> &'static str {
         match self.support {
-            Support::Quoted => "你注明这句话来自引用",
+            Support::Quoted => "按引用或转述保留",
             Support::Displayed => "老师讲到过",
             Support::Independent | Support::Prompted => match self.action {
                 Action::Asked => "你问过这个问题",

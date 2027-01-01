@@ -34,6 +34,7 @@ struct Active {
     question: String,
     reference: Option<Arc<Reference>>,
     body: Option<String>,
+    checked_shift: Option<String>,
 }
 impl Active {
     fn transition(&mut self, to: Phase) {
@@ -313,6 +314,11 @@ impl Actor {
             deadline,
             signal: signal.clone(),
             progress,
+            checked_shift: if reference.is_none() {
+                teaching::checked_shift(&text, &request.history)
+            } else {
+                None
+            },
             question: text,
             reference,
             body: None,
@@ -362,6 +368,15 @@ impl Actor {
                 let result =
                     self.policy
                         .review_with_reference(&a.question, a.reference.as_deref(), text);
+                // No local check can rescue a response that failed review.
+                let result = result.and_then(|text| {
+                    if let Some(checked) = a.checked_shift.take() {
+                        self.policy.review(&checked)?;
+                        Ok(checked)
+                    } else {
+                        Ok(text)
+                    }
+                });
                 self.review_finished(done.key, result);
             }
             Err(err) => {
@@ -492,7 +507,9 @@ impl Actor {
             Command::Model(session, authorized_id, provider, reply) => {
                 let result = self.require_idle(&session).and_then(|()| {
                     if self.config.remote_student.is_none()
-                        || crate::deployment(provider.as_ref())? != Some(authorized_id.as_str())
+                        || crate::deployment(provider.as_ref())?.as_deref()
+                            != Some(authorized_id.as_str())
+                        || !crate::pricing_authorized(provider.as_ref(), &self.config)
                     {
                         return Err(EngineError::Unauthorized);
                     }

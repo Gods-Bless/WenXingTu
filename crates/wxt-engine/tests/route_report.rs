@@ -190,3 +190,70 @@ fn paraphrases_from_followup_review_keep_the_specific_missing_task() {
     let p = plan(q, &[]);
     assert!(p.guides[1].focus(q).contains("苹果"));
 }
+
+#[test]
+fn spoken_variants_reach_the_relevant_subject() {
+    for (q, subject) in [
+        ("月亮有时候圆有时候像小船，这是为什么？", "天文"),
+        ("海边为什么白天吹海风，晚上会吹陆风？", "地理"),
+        ("搅拌能让糖溶得更多吗？", "化学"),
+        ("糖水是不是甜两倍？请从质量分数解释。", "化学"),
+        ("汽车匀速直行，从车厢里松手，小球的轨迹一样吗？", "物理"),
+        ("1/2 加 1/3 怎样算？", "数学"),
+    ] {
+        assert!(subjects(q).contains(&subject), "{q}");
+    }
+    assert!(!subjects("云有时候圆，有时候像小船，这是什么修辞？").contains(&"天文"));
+}
+
+#[test]
+fn relative_motion_requires_a_physical_task() {
+    for q in [
+        "我会列方程，两车同向匀速，红车多久追上蓝车？",
+        "没学过参照物，从蓝车里面看相对运动呢？",
+        "近大远小和帆船的船身先消失是同一回事吗？",
+        "两船同时向东匀速行驶，橙船多久能追上？",
+    ] {
+        assert!(subjects(q).contains(&"物理"), "{q}");
+    }
+    assert!(!subjects("在诗里追上小船用了什么修辞？").contains(&"物理"));
+}
+
+#[test]
+fn opting_out_of_poetry_keeps_the_optics_question() {
+    let topic = subjects("瀑布边的小水滴为什么能形成彩虹？请讲光，不讲诗和算术。");
+    assert!(topic.contains(&"物理"));
+    assert!(!topic.contains(&"语文"));
+}
+
+#[test]
+fn distinguish_arithmetic_methods_from_programming() {
+    let history = [said("长方形的面积和周长如何计算？")];
+    let q = plan("我算出了20，能知道我用的哪种算法吗？", &history);
+    assert!(q.guides.iter().any(|g| g.subject() == "数学"));
+    assert!(!q.guides.iter().any(|g| g.subject() == "工程与计算机"));
+    let q = plan("这种算法能用 Python 编程实现吗？", &history);
+    assert!(q.guides.iter().any(|g| g.subject() == "工程与计算机"));
+}
+
+#[test]
+fn edits_to_a_story_do_not_call_a_kinetic_energy_expert() {
+    let q = "小说里保留末尾那句，这个改动能证明人物难过吗？";
+    assert!(subjects(q).contains(&"语文"));
+    assert!(!subjects(q).contains(&"物理"));
+    assert!(subjects("这个改动能使小车的动能增大吗？").contains(&"物理"));
+    assert!(subjects("为什么动能总是非负的？").contains(&"物理"));
+}
+
+#[test]
+fn oasis_trade_and_paired_subject_angles_route_both_disciplines() {
+    let oasis = subjects("为什么古代丝绸之路多沿绿洲分布，这对当时的贸易和文化交流有什么影响？");
+    assert!(oasis.contains(&"地理"), "got {oasis:?}");
+    assert!(oasis.contains(&"历史"), "got {oasis:?}");
+    assert!(!subjects("文章把书本比喻成心灵的绿洲，用了什么修辞？").contains(&"地理"));
+
+    let bsearch =
+        subjects("二分查找为什么比挨个查找快？用数学和计算机的角度讲讲，数据多一倍会多查几次？");
+    assert!(bsearch.contains(&"数学"), "got {bsearch:?}");
+    assert!(bsearch.contains(&"工程与计算机"), "got {bsearch:?}");
+}

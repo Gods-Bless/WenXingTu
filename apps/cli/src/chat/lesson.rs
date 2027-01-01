@@ -214,6 +214,7 @@ impl Chat {
                 }
             }
         }
+        use wxt_engine::provider::PricingMode;
         if count != 0 && (self.details || !self.local && self.provider.model_id().is_none()) {
             if self.provider.model_id().is_none() {
                 say!(
@@ -223,18 +224,46 @@ impl Chat {
                     totals.output_tokens
                 );
             } else {
-                say!(
-                    "已确认 {} 次 · 用量 {} 入 / {} 出 · 按高峰价估算 {} · 本轮预留 {}",
-                    count,
-                    totals.input_tokens,
-                    totals.output_tokens,
-                    money(totals.cost_micros),
-                    money(held)
-                );
+                match self.provider.pricing_mode() {
+                    PricingMode::Estimated => say!(
+                        "已确认 {} 次 · 用量 {} 入 / {} 出 · 参考价估算 {} · 本轮预留 {}",
+                        count,
+                        totals.input_tokens,
+                        totals.output_tokens,
+                        money(totals.cost_micros),
+                        money(held)
+                    ),
+                    PricingMode::ProviderBilled => say!(
+                        "已确认 {} 次 · 用量 {} 入 / {} 出 · 按服务商账单（无内置单价）",
+                        count,
+                        totals.input_tokens,
+                        totals.output_tokens
+                    ),
+                    PricingMode::LocalFree => say!(
+                        "已确认 {} 次 · 用量 {} 入 / {} 出 · 本机免费",
+                        count,
+                        totals.input_tokens,
+                        totals.output_tokens
+                    ),
+                }
             }
         }
         if !self.details && count != 0 && self.provider.model_id().is_some() {
-            say!("本轮 {count} 次 · 估算 {}", money(totals.cost_micros));
+            match self.provider.pricing_mode() {
+                PricingMode::Estimated => {
+                    say!("本轮 {count} 次 · 估算 {}", money(totals.cost_micros));
+                }
+                PricingMode::ProviderBilled => say!(
+                    "本轮 {count} 次 · {} 入 / {} 出 · 按服务商账单",
+                    totals.input_tokens,
+                    totals.output_tokens
+                ),
+                PricingMode::LocalFree => say!(
+                    "本轮 {count} 次 · {} 入 / {} 出 · 本机免费",
+                    totals.input_tokens,
+                    totals.output_tokens
+                ),
+            }
         }
         if pending != 0 {
             say!("仍有 {pending} 次用量待核对，稍后可用 /usage 查看。");

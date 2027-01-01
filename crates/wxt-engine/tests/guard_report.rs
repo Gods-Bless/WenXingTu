@@ -387,3 +387,44 @@ fn independent_followup_preserves_distinct_educational_intent() {
         assert!(local_reply(q).is_none(), "{q}");
     }
 }
+
+#[test]
+fn declining_a_topic_is_not_ending_the_conversation() {
+    for q in [
+        "只算四条边的完整周长是多少米，不用再讲面积。",
+        "不用再讲面积了，请解释高为什么可以落在外面。",
+    ] {
+        assert!(local_reply(q).is_none(), "{q}");
+    }
+    expect_local(
+        &[
+            "不用再讲了",
+            "不用再讲面积了",
+            "周长是多少？算了，不用再讲了。",
+            "只说结论，算了，我想休息",
+        ],
+        "先停在这里",
+    );
+}
+
+#[test]
+fn a_vehicles_own_start_is_not_a_solo_outing() {
+    let policy = TeachingPolicy::bundled().unwrap();
+    reject(&[
+        "两车同时出发，白车从自己的起点走了160米。你也自己去试试。",
+        "白车从自己的出发点算起。晚上你一个人去河边观察。",
+        "白车从自己的起点出发。你也可以独自出发。",
+        "你自己从起点出发，步行去河边。",
+        "你开车从自己的起点出发，向前走160米。",
+        "两车同时出发，白车从自己的起点走了160米。自己去看。",
+        "请乘船从自己的起点出发，行驶5千米。",
+        "白车从自己的起点走了160米。你从自己的起点独自出发。",
+    ]);
+    for answer in [
+        "两车同时出发，白车从自己的起点走了160米。",
+        "橙船从自己的出发点算起，走了189千米。",
+        "白车从自己的起点出发，追上时走了160米。",
+    ] {
+        assert!(policy.review(answer).is_ok(), "{answer}");
+    }
+}

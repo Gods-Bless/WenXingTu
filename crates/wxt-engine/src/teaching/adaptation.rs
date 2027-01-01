@@ -30,7 +30,6 @@ fn related(question: &str, picture: Option<&Reference>) -> BTreeSet<&'static str
     if question.len() > 64 * 1024
         || question.starts_with(wxt_learning::SUGGESTED)
         || Guidance::for_turn(question).quiet()
-        || Depth::requested(question).is_some()
         || [
             "一句",
             "两句",
@@ -53,6 +52,15 @@ fn related(question: &str, picture: Option<&Reference>) -> BTreeSet<&'static str
         ]
         .iter()
         .any(|s| question.contains(s))
+    {
+        return keys;
+    }
+    // A previous demonstration can guide the style of an explanation.
+    // It cannot identify who made a claim or how this result was obtained.
+    let plain = super::guidance::outside_quotes(question);
+    if Depth::signals(&plain).next().is_some()
+        || Depth::attribution(&plain)
+        || plain.contains("我算出")
     {
         return keys;
     }
@@ -215,7 +223,7 @@ impl LessonHint {
         let instruction = match self.approach {
             Approach::Reconcile => "用一个小对比，区分结论、理由和成立条件，不预设对方答错。",
             Approach::BuildOn if self.key == "triangle_area" => {
-                "承接拼合依据多讲一步。若问公式适用范围，推到垂足在底边延长线上的情形，区分公式不变和面积数值不变。"
+                "可用拼合法多讲一步。若问公式适用范围，推到垂足在底边延长线上的情形，区分公式不变和面积数值不变。"
             }
             Approach::BuildOn if self.key == "binary_order" => {
                 "用一句话承接有序与排除原理。若问效率，多讲一步，用初始 n 项、排除 k 轮后最多剩 n/2^k 项，推到最坏比较次数怎样变化。实际可能提前命中。不要重复演示第一轮。"
@@ -232,7 +240,7 @@ impl LessonHint {
         };
         let n = r.system.len();
         r.system.push_str(&format!(
-            "\n本题讲法建议（{}）：{}只在这部分优先于年级默认讲法，本轮要求优先。不评价能力，不提历史或调整。",
+            "\n本题讲法建议（{}）：{}只在这部分优先于年级默认讲法，本轮要求优先。仅调整讲法，不能证明学生的观点或做法。不评价能力，不提历史或调整。",
             d.label, instruction
         ));
         let window = model.capabilities().context_window;
@@ -310,6 +318,13 @@ mod tests {
         first.extend(sample("二分查找中的有序和中间位置我还不明白。", false));
         let mut second = sample(unsure, false);
         second.extend(sample("二分查找要求有序，才能每次排除一半。", false));
+        for q in [
+            "你怎么知道我是用拼合法算三角形面积的？",
+            "我不同意三角形面积要除以二。",
+            "我算出三角形面积是12，能判断用的什么方法吗？",
+        ] {
+            assert!(select(q, &first).is_none(), "{q}");
+        }
         for (items, advanced, concrete) in [(&first, math, search), (&second, search, math)] {
             assert!(matches!(select(advanced, items), Some(Approach::BuildOn)));
             assert!(matches!(select(concrete, items), Some(Approach::Concrete)));

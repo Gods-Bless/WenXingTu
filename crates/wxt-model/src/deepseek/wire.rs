@@ -8,6 +8,22 @@ use wxt_engine::provider::{ModelError, ModelRequest, ModelResponse};
 
 const MAX_TEXT: usize = 64 * 1024;
 
+// On phones the real credential never enters Rust. Reject key-shaped text
+// even if the provider split the echo over multiple events.
+pub(super) fn leaks(text: &str, secret: Option<&str>) -> bool {
+    if let Some(secret) = secret {
+        return text.contains(secret);
+    }
+    text.match_indices("sk-").any(|(index, _)| {
+        text.as_bytes()
+            .get(index + 3..index + 19)
+            .is_some_and(|part| {
+                part.iter()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            })
+    })
+}
+
 #[derive(Serialize)]
 struct Message<'a> {
     role: &'static str,
@@ -218,10 +234,15 @@ impl Reply {
         Ok(())
     }
 
-    fn complete(self, done: bool, secret: &str, request_id: &mut Option<String>) -> ModelResponse {
+    fn complete(
+        self,
+        done: bool,
+        secret: Option<&str>,
+        request_id: &mut Option<String>,
+    ) -> ModelResponse {
         if let Some((id, _)) = self.identity
             && id.len() == 36
-            && !id.contains(secret)
+            && !leaks(&id, secret)
             && id.bytes().enumerate().all(|(i, b)| {
                 if matches!(i, 8 | 13 | 18 | 23) {
                     b == b'-'
@@ -237,7 +258,7 @@ impl Reply {
         } else if !done || self.finish.is_none() {
             Err(ModelError::Interrupted)
         } else if self.refused
-            || self.text.contains(secret)
+            || leaks(&self.text, secret)
             || self.text.contains("<think>")
             || self.text.contains("</think>")
         {
@@ -262,7 +283,7 @@ pub(super) fn decode(
     model: DeepSeekModel,
     bytes: &[u8],
     limit: u64,
-    secret: &str,
+    secret: Option<&str>,
     request_id: &mut Option<String>,
 ) -> ModelResponse {
     if bytes.len() > 2 * 1024 * 1024 {

@@ -1,16 +1,17 @@
 //! DeepSeek text-only Chat Completions. No tools, search, automatic retries,
 //! or provider fallback. Only the host may supply a credential.
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod tests;
 mod wire;
 
-use crate::{stream::failure, transport};
+use crate::{MobileTransport, stream::failure};
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
 use wxt_domain::AttemptId;
-use wxt_engine::{
-    credentials::Credential,
-    provider::{Generation, ModelCapabilities, ModelError, ModelProvider, ModelRequest, Support},
+#[cfg(feature = "desktop")]
+use wxt_engine::credentials::Credential;
+use wxt_engine::provider::{
+    Generation, ModelCapabilities, ModelError, ModelProvider, ModelRequest, Support,
 };
 
 // Local privacy and cost caps, deliberately smaller than the deployment limits.
@@ -68,17 +69,55 @@ pub struct DeepSeekDiagnostics {
     pub request_id: Option<String>,
 }
 
+enum Route {
+    #[cfg(feature = "desktop")]
+    Desktop(Credential),
+    App(MobileTransport),
+}
+
+impl Route {
+    fn secret(&self) -> Option<&str> {
+        match self {
+            #[cfg(feature = "desktop")]
+            Self::Desktop(key) => Some(key.expose_secret()),
+            Self::App(_) => None,
+        }
+    }
+}
+
 pub struct DeepSeek {
-    credential: Credential,
+    route: Route,
     model: DeepSeekModel,
+    #[cfg(feature = "desktop")]
+    proxy: Option<String>,
     recent: Mutex<VecDeque<(AttemptId, DeepSeekDiagnostics)>>,
 }
 
 impl DeepSeek {
+    #[cfg(feature = "desktop")]
     pub fn new(credential: Credential, model: DeepSeekModel) -> Self {
         Self {
-            credential,
+            route: Route::Desktop(credential),
             model,
+            proxy: None,
+            recent: Mutex::default(),
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn with_proxy(mut self, proxy: Option<String>) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
+    /// The app supplies only a one-shot transport channel. The credential
+    /// must remain in that app's HTTPS client.
+    pub fn mobile(transport: MobileTransport, model: DeepSeekModel) -> Self {
+        Self {
+            route: Route::App(transport),
+            model,
+            #[cfg(feature = "desktop")]
+            proxy: None,
             recent: Mutex::default(),
         }
     }
@@ -100,7 +139,10 @@ impl DeepSeek {
                 .0
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-            || attempt.0.contains(self.credential.expose_secret())
+            || self
+                .route
+                .secret()
+                .is_some_and(|key| attempt.0.contains(key))
         {
             return;
         }
@@ -117,7 +159,7 @@ impl ModelProvider for DeepSeek {
     fn first_chunk_ms(&self, attempt: &AttemptId) -> Option<u64> {
         self.diagnostics(attempt)?.first_chunk_ms
     }
-    fn model_id(&self) -> Option<&'static str> {
+    fn model_id(&self) -> Option<&str> {
         Some(self.model.id())
     }
 
@@ -153,25 +195,46 @@ impl ModelProvider for DeepSeek {
                 Ok(payload) => payload,
                 Err(err) => return failure(err),
             };
-            let secret = self.credential.expose_secret();
-            if request.question.contains(secret)
-                || request.system.contains(secret)
+            let secret = self.route.secret();
+            let leaks = |s: &str| wire::leaks(s, secret);
+            if leaks(&request.question)
+                || leaks(&request.system)
                 || request
                     .history
                     .iter()
-                    .any(|pair| pair.question.contains(secret) || pair.answer.contains(secret))
+                    .any(|pair| leaks(&pair.question) || leaks(&pair.answer))
             {
                 return failure(ModelError::InvalidRequest);
             }
             let mut diagnostics = DeepSeekDiagnostics::default();
-            let received = transport::post(
-                payload,
-                &self.credential,
-                cancel.clone(),
-                start,
-                &mut diagnostics.first_chunk_ms,
-            )
-            .await;
+            let received = match &self.route {
+                Route::App(channel) => channel.post(payload, cancel.clone()).await,
+                #[cfg(feature = "desktop")]
+                Route::Desktop(key) => {
+                    if self.proxy.is_some() {
+                        crate::transport::post_to(
+                            crate::spec::DEEPSEEK_ENDPOINT,
+                            crate::transport::AuthScheme::DeepSeekBearer,
+                            payload,
+                            Some(key),
+                            self.proxy.as_deref(),
+                            cancel.clone(),
+                            start,
+                            &mut diagnostics.first_chunk_ms,
+                        )
+                        .await
+                    } else {
+                        crate::transport::post(
+                            payload,
+                            key,
+                            cancel.clone(),
+                            start,
+                            &mut diagnostics.first_chunk_ms,
+                        )
+                        .await
+                    }
+                }
+            };
             let mut response = match received {
                 Ok((bytes, interruption)) => {
                     let mut response = wire::decode(

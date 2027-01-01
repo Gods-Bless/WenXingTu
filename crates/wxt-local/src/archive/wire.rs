@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use wxt_learning::{
     CATALOG_VERSION, EXTRACTOR_VERSION, Evidence, Kind, PROJECTOR_VERSION, definition_at, extract,
-    extract_v1, extract_v2, mark_quoted,
+    extract_v1, extract_v2, extract_v3, mark_quoted,
 };
 
 pub(super) const MAX_ITEMS: usize = 10_000;
@@ -227,6 +227,7 @@ fn validate(packet: &Packet) -> Result<Option<Extractor>> {
         (1, 1 | 2) => None,
         (1, 3) => Some(extract_v1),
         (2, 4) => Some(extract_v2),
+        (3, 5) => Some(extract_v3),
         (CATALOG_VERSION, EXTRACTOR_VERSION) => Some(extract),
         _ => return Err(ArchiveError::Unsupported),
     };

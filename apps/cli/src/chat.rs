@@ -1,4 +1,4 @@
-//! Shared desktop session. The browser adapter accepts typed actions only.
+//! Shared session host. The browser adapter accepts typed actions only.
 //! Status text stays local to the current task. Never echo a Web session to stdout.
 // Only explicit user-facing reports go to the browser. Normal terminal formatting
 // and prompts stay out of the transport.
@@ -11,14 +11,17 @@ macro_rules! feedback {
 mod discovery;
 mod lesson;
 mod notebook;
+#[cfg(feature = "desktop")]
 mod transfer;
 mod web;
+use crate::{AppResult, Interrupt, options::Options};
+#[cfg(feature = "desktop")]
 use crate::{
-    AppResult,
-    options::{self, Options},
-    terminal::{Interrupt, Terminal, display, interrupts},
+    options,
+    terminal::{Terminal, display, interrupts},
 };
 use std::{io::IsTerminal, sync::Arc, time::Instant};
+pub use web::{Mobile, MobileService};
 use wxt_domain::{AnswerKey, Phase, Preferences, SessionKey, StudentId, StudentProfile};
 use wxt_engine::{
     Engine, EngineError,
@@ -31,11 +34,12 @@ use wxt_engine::{
 };
 use wxt_local::SqliteStore;
 
+#[cfg(feature = "desktop")]
 const PROBE: &str = "system-check";
 const COMMANDS: &str = "/new 或 /clear  清空本次上文    /retry  明确重试上一条暂时失败的问题
 /profile  列出档案    /profile add 昵称 年级 [zh-CN|zh-TW|en]    /profile use 编号
 /profile grade 年级    /settings [brief|normal|extend|focus]  查看或修改讲解偏好
-/model  查看接收方    /model use flash|pro  同意同一服务内切换模型，保留本次必要上文
+/model  查看接收方    /model use 模型名  同意同一服务内切换模型，保留本次必要上文
 /teachers  名单和上轮分工    /team [solo|joint|consult|review]  调整协作与费用
 /branch 问题  进入支线    /branches  当前位置    /back  回到原题
 /memory  记录说明    /memory on  此后明文保存    /private  停止保存
@@ -49,6 +53,7 @@ const COMMANDS: &str = "/new 或 /clear  清空本次上文    /retry  明确重
 /usage  本档案用量与共享额度    /exit  退出    Ctrl+C  停止当前回答";
 
 // Normalize command syntax only. Never change a student's text, names or quotes.
+#[cfg(feature = "desktop")]
 fn command_tokens(line: &str) -> Vec<String> {
     let fold = |word: &str| {
         word.chars()
@@ -68,9 +73,8 @@ fn command_tokens(line: &str) -> Vec<String> {
         let syntax = match out[0].as_str() {
             "/profile" => i == 0 || out.get(1).is_some_and(|v| v != "add"),
             "/memory" => i < 2,
-            "/resume" | "/forget" | "/settings" | "/team" | "/model" | "/discover" | "/details" => {
-                true
-            }
+            "/model" => i == 0,
+            "/resume" | "/forget" | "/settings" | "/team" | "/discover" | "/details" => true,
             _ => false,
         };
         out.push(if syntax { fold(word) } else { word.to_owned() });
@@ -82,23 +86,45 @@ fn money(micros: u64) -> String {
     format!("¥{}.{:06}", micros / 1_000_000, micros % 1_000_000)
 }
 
+#[cfg(feature = "desktop")]
 fn notice(opt: &Options) {
+    use wxt_engine::provider::PricingMode;
     if opt.local() {
         say!("本地管理 · 不联网，不模拟回答。可查看星图、管理档案、导出或恢复。");
     } else if opt.offline() {
         say!(
             "离线演练 · 不联网，仅回放固定月光答案，模拟用量无实际费用。档案和星图保存在独立的 replay 子目录。"
         );
+    } else if opt.local_model() {
+        say!(
+            "接收方为本机模型（{}）· {}。仅连接本机回环地址，不向外部云端发送数据，失败也不回退云端。",
+            opt.spec.host,
+            opt.spec.model
+        );
+        say!(
+            "本机模型无 API 费用。此目录累计上限 {} 次、{} Token。",
+            opt.max_requests,
+            opt.effective_max_tokens().unwrap_or(0)
+        );
     } else {
         say!(
-            "接收方为 DeepSeek（api.deepseek.com）· {}。将发送问题、必要上文和教学要求（含年级、语言及偏好）。",
-            opt.model.id()
+            "接收方为 {}（{}）· {}。将发送问题、必要上文和教学要求（含年级、语言及偏好）。",
+            opt.spec.kind.display_name(),
+            opt.spec.host,
+            opt.spec.model
         );
-        say!(
-            "第三方可能处理和留存内容并收费。请勿输入个人信息。此目录累计限额 {} 分、{} 次。",
-            opt.budget_fen,
-            opt.max_requests
-        );
+        match opt.spec.pricing_mode {
+            PricingMode::Estimated => say!(
+                "第三方可能处理和留存内容并收费。请勿输入个人信息。此目录累计限额 {} 分、{} 次（参考价表本地估算，以服务商账单为准）。",
+                opt.budget_fen,
+                opt.max_requests
+            ),
+            PricingMode::ProviderBilled | PricingMode::LocalFree => say!(
+                "第三方可能处理和留存内容并收费。请勿输入个人信息。该模型无内置单价，按服务商账单计费；本机累计上限 {} 次、{} Token。",
+                opt.max_requests,
+                opt.effective_max_tokens().unwrap_or(0)
+            ),
+        }
     }
 }
 
@@ -112,13 +138,15 @@ fn message(error: EngineError) -> String {
         Teaching(TeachingError::Blocked) => "本次内容未通过本地保护检查，未展示回答。普通问题也可能被误拦，可以换个说法。请勿提供私人信息。已发送的请求可能计费。".into(),
         Teaching(e) => e.to_string(),
         Storage(StoreError::BudgetExceeded) => {
-            "剩余额度不足，未发起调用。可用 /usage 查看。".into()
+            "剩余额度不足，未发起调用。".into()
         }
         Storage(_) => "账本不可用，请退出后检查本地数据目录。".into(),
         Model(M::Authentication) => "服务未接受凭据，请检查密钥或服务权限。".into(),
         Model(M::InsufficientBalance) => "服务账户余额不足。".into(),
+        Model(M::ModelNotFound) => "模型名称或接口路径不被服务接受（404），请检查 --model 与 --base-url。".into(),
+        Model(M::InvalidRequest) => "请求参数不被服务接受（400），请检查模型配置或缩短问题。".into(),
         Model(M::RateLimited) => "服务正在限流，请稍后再试。".into(),
-        Model(M::Unavailable) => "服务或系统 curl 暂时不可用。".into(),
+        Model(M::Unavailable) => "服务暂时不可用。".into(),
         Model(M::Network) => "连接未完成，请检查网络。".into(),
         Model(M::Refused) => "这个请求没有可展示的回答。可以换个角度问相关原理。".into(),
         Model(M::Truncated | M::TooLarge) => "回答过长，未展示残稿。请把问题缩小一些。".into(),
@@ -142,6 +170,7 @@ struct Chat {
     plan: Option<Plan>,
     book: notebook::Notebook,
     links: discovery::Links,
+    recipient: String,
     local: bool,
     details: bool,
     detour: Option<String>,
@@ -162,7 +191,7 @@ impl Chat {
         let provider = if web::active() && opt.offline() {
             web::examples::provider()?
         } else {
-            options::provider(key, opt.model)?
+            opt.session_provider(key)?
         };
         let engine = Engine::start(
             provider.clone(),
@@ -179,8 +208,16 @@ impl Chat {
         if !opt.check {
             book.wake(db, student.id.clone());
         }
+        let recipient = if opt.local_model() {
+            format!("本机模型（{}）", opt.spec.host)
+        } else if opt.spec.kind == wxt_model::ProviderKind::OpenAiCompatible {
+            format!("{}（{}）", opt.spec.kind.display_name(), opt.spec.host)
+        } else {
+            opt.spec.kind.display_name().to_owned()
+        };
         Ok(Self {
             links: discovery::Links::default(),
+            recipient,
             local: opt.local(),
             details: !web::active() && !std::io::stdin().is_terminal(),
             detour: None,
@@ -220,7 +257,21 @@ impl Chat {
                         feedback!("本地提示　{reply}");
                         return Ok(false);
                     }
-                    match self.engine.handle.navigate(&self.session, action).await {
+                    // In the main conversation a named return with a question
+                    // is a reference, not a branch switch. Keep its subject for
+                    // history selection, delivery and the student's own record.
+                    let handle = &self.engine.handle;
+                    if !followup.is_empty()
+                        && matches!(action, Navigate::Return(_))
+                        && handle
+                            .navigate(&self.session, Navigate::Position)
+                            .await?
+                            .depth
+                            == 0
+                    {
+                        return self.ask_with_origin(db, interrupt, Some(line), false).await;
+                    }
+                    match handle.navigate(&self.session, action).await {
                         Ok(pos) => {
                             self.clear_local();
                             feedback!(
@@ -381,7 +432,14 @@ impl Chat {
                 let displayed = if web::active() {
                     web::deliver(h, &mut ticket, question).await
                 } else {
-                    display(h, &mut ticket, interrupt).await
+                    #[cfg(feature = "desktop")]
+                    {
+                        display(h, &mut ticket, interrupt).await
+                    }
+                    #[cfg(not(feature = "desktop"))]
+                    {
+                        return Err("移动端未连接。".into());
+                    }
                 };
                 match displayed {
                     Ok(Phase::Completed) => {
@@ -427,7 +485,9 @@ impl Chat {
         self.turn_usage(db, &ticket).await?;
         Ok(complete)
     }
+    #[cfg(feature = "desktop")]
     async fn usage(&self, db: &SqliteStore, opt: &Options) -> AppResult<()> {
+        use wxt_engine::provider::PricingMode;
         let me = db
             .usage(opt.account().into(), Some(self.student.id.clone()))
             .await?;
@@ -438,25 +498,62 @@ impl Chat {
             .saturating_add(all.pending.cost_micros)
             .saturating_add(all.reserved.cost_micros);
         let requests = all.confirmed_requests + all.pending_requests + all.reserved_requests;
+        let used_tokens = all
+            .confirmed
+            .input_tokens
+            .saturating_add(all.confirmed.output_tokens)
+            .saturating_add(all.pending.input_tokens)
+            .saturating_add(all.pending.output_tokens)
+            .saturating_add(all.reserved.input_tokens)
+            .saturating_add(all.reserved.output_tokens);
         if opt.offline() {
             say!("以下为模拟用量和额度，无实际费用。");
+        } else if opt.local_model() {
+            say!("以下为本机模型（{}）用量，无 API 费用。", opt.spec.host);
+        } else if opt.spec.pricing_mode == PricingMode::ProviderBilled {
+            say!(
+                "当前模型（{}）无内置单价，费用以服务商账单为准，本机按次数与 Token 上限控制。",
+                opt.spec.model
+            );
         }
-        say!(
-            "本档案已确认 {} 次 · 输入 {} / 输出 {} Token · 费用估算 {}",
-            me.confirmed_requests,
-            me.confirmed.input_tokens,
-            me.confirmed.output_tokens,
-            money(me.confirmed.cost_micros)
-        );
-        say!(
-            "待核对 {} 次 {} · 预留 {} 次 {} · 共享剩余 {} 次 {}",
-            me.pending_requests,
-            money(me.pending.cost_micros),
-            me.reserved_requests,
-            money(me.reserved.cost_micros),
-            opt.max_requests.saturating_sub(requests),
-            money((opt.budget_fen * 10_000).saturating_sub(occupied))
-        );
+        if opt.offline() || opt.spec.pricing_mode == PricingMode::Estimated {
+            say!(
+                "本档案已确认 {} 次 · 输入 {} / 输出 {} Token · 费用估算 {}",
+                me.confirmed_requests,
+                me.confirmed.input_tokens,
+                me.confirmed.output_tokens,
+                money(me.confirmed.cost_micros)
+            );
+            say!(
+                "待核对 {} 次 {} · 预留 {} 次 {} · 共享剩余 {} 次 {}",
+                me.pending_requests,
+                money(me.pending.cost_micros),
+                me.reserved_requests,
+                money(me.reserved.cost_micros),
+                opt.max_requests.saturating_sub(requests),
+                money((opt.budget_fen * 10_000).saturating_sub(occupied))
+            );
+        } else {
+            let max_tokens = opt.effective_max_tokens().unwrap_or(0);
+            say!(
+                "本档案已确认 {} 次 · 输入 {} / 输出 {} Token · {}",
+                me.confirmed_requests,
+                me.confirmed.input_tokens,
+                me.confirmed.output_tokens,
+                if opt.local_model() {
+                    "本机免费"
+                } else {
+                    "按服务商账单"
+                }
+            );
+            say!(
+                "待核对 {} 次 · 预留 {} 次 · 共享剩余 {} 次 · 剩余 Token 上限 {}",
+                me.pending_requests,
+                me.reserved_requests,
+                opt.max_requests.saturating_sub(requests),
+                max_tokens.saturating_sub(used_tokens)
+            );
+        }
         Ok(())
     }
     async fn settings(&mut self, db: &SqliteStore, setting: Option<&str>) -> AppResult<()> {
@@ -607,6 +704,7 @@ impl Host {
         self.chat = Some(Chat::open(&self.db, &self.opt, self.key.as_ref(), p).await?);
         Ok(())
     }
+    #[cfg(feature = "desktop")]
     async fn interact(&mut self) -> AppResult<()> {
         let profiles = students(&self.db).await?;
         if !self.opt.local() {
@@ -716,25 +814,53 @@ impl Host {
                 }
                 ["/model"] => {
                     notice(&self.opt);
-                    if self.key.is_some() {
-                        say!(
-                            "输入 /model use flash 或 /model use pro 切换并保留必要上文。Pro 的预估单价更高。"
-                        );
+                    if self.opt.remote() {
+                        if self.opt.spec.kind == wxt_model::ProviderKind::DeepSeek {
+                            say!(
+                                "输入 /model use flash 或 /model use pro 切换并保留必要上文。Pro 的预估单价更高。"
+                            );
+                        } else {
+                            say!(
+                                "输入 /model use <模型名> 在同一服务（{}）内切换模型并保留必要上文。",
+                                self.opt.spec.host
+                            );
+                        }
                     }
                 }
-                ["/model", "use", name] if self.key.is_some() => {
-                    if let Some(model) = options::deployment(name) {
-                        let provider = options::provider(self.key.as_ref(), model)?;
-                        c.engine
-                            .handle
-                            .change_model(&c.session, model.id().into(), provider.clone())
-                            .await?;
-                        c.provider = provider;
-                        c.clear_local();
-                        self.opt.model = model;
-                        notice(&self.opt);
+                ["/model", "use", name] if self.opt.remote() => {
+                    let target = if self.opt.spec.kind == wxt_model::ProviderKind::DeepSeek {
+                        options::deployment(name)
+                            .map(wxt_model::ProviderSpec::deepseek)
+                            .ok_or("模型可选 flash 或 pro。")
                     } else {
-                        say!("模型可选 flash 或 pro。");
+                        self.opt.spec.with_model(name).map_err(|e| e.message())
+                    };
+                    match target {
+                        Ok(next_spec) => {
+                            let provider =
+                                options::provider_for_spec(&next_spec, self.key.as_ref())?;
+                            match c
+                                .engine
+                                .handle
+                                .change_model(&c.session, next_spec.model.clone(), provider.clone())
+                                .await
+                            {
+                                Ok(()) => {
+                                    c.provider = provider;
+                                    c.clear_local();
+                                    self.opt.spec = next_spec;
+                                    notice(&self.opt);
+                                }
+                                Err(EngineError::Unauthorized) => {
+                                    say!(
+                                        "目标模型与当前计费上限模式不同，请重启并以 --model {} 启动。",
+                                        next_spec.model
+                                    );
+                                }
+                                Err(e) => return Err(e.into()),
+                            }
+                        }
+                        Err(msg) => say!("{msg}"),
                     }
                 }
                 _ if line.starts_with(['/', '／']) => {
@@ -747,6 +873,7 @@ impl Host {
         }
         Ok(())
     }
+    #[cfg(feature = "desktop")]
     async fn check(&mut self) -> AppResult<()> {
         let student = self
             .db
@@ -769,37 +896,60 @@ impl Host {
     }
 }
 
-pub async fn run(mut opt: Options, web: bool) -> AppResult<()> {
-    let key = opt.credential()?;
-    let db = Arc::new(SqliteStore::open(&opt.dir)?);
-    if let Err(e) = db.ensure_mode(opt.offline()).await {
-        Arc::try_unwrap(db)
+impl Host {
+    async fn open(
+        mut opt: Options,
+        key: Option<Credential>,
+        interrupt: Interrupt,
+    ) -> AppResult<Self> {
+        let db = Arc::new(SqliteStore::open(&opt.dir)?);
+        if let Err(e) = db
+            .ensure_mode_for(opt.offline(), opt.account().into())
+            .await
+        {
+            Arc::try_unwrap(db)
+                .map_err(|_| "数据库仍在使用。")?
+                .shutdown()
+                .await?;
+            return Err(match e {
+                StoreError::Conflict => {
+                    "数据目录用途不匹配。演练与正式档案不能混用，请核对 --data-dir 路径。".into()
+                }
+                _ => e.into(),
+            });
+        }
+        (opt.budget_fen, opt.max_requests) = db
+            .limits(opt.account().into(), opt.overrides.0, opt.overrides.1)
+            .await?;
+        if opt.keychain() {
+            db.bind_credential(opt.account().into(), 1).await?;
+        }
+        Ok(Self {
+            interrupt,
+            db,
+            opt,
+            key,
+            chat: None,
+        })
+    }
+
+    async fn close(mut self) -> AppResult<()> {
+        let stopped = self.stop().await;
+        Arc::try_unwrap(self.db)
             .map_err(|_| "数据库仍在使用。")?
             .shutdown()
             .await?;
-        return Err(match e {
-            StoreError::Conflict => {
-                "数据目录用途不匹配。演练与正式档案不能混用，请核对 --data-dir 路径。".into()
-            }
-            _ => e.into(),
-        });
+        stopped
     }
-    (opt.budget_fen, opt.max_requests) = db
-        .limits(opt.account().into(), opt.overrides.0, opt.overrides.1)
-        .await?;
+}
+
+#[cfg(feature = "desktop")]
+pub async fn run(opt: Options, web: bool) -> AppResult<()> {
+    let key = opt.credential()?;
+    let mut host = Host::open(opt, key, interrupts()?).await?;
     if !web {
-        notice(&opt);
+        notice(&host.opt);
     }
-    if opt.keychain() {
-        db.bind_credential(opt.account().into(), 1).await?;
-    }
-    let mut host = Host {
-        interrupt: interrupts()?,
-        db: db.clone(),
-        opt,
-        key,
-        chat: None,
-    };
     let result = if web {
         web::serve(&mut host).await
     } else if host.opt.check {
@@ -807,12 +957,6 @@ pub async fn run(mut opt: Options, web: bool) -> AppResult<()> {
     } else {
         host.interact().await
     };
-    let stopped = host.stop().await;
-    drop(host);
-    Arc::try_unwrap(db)
-        .map_err(|_| "数据库仍在使用。")?
-        .shutdown()
-        .await?;
-    stopped?;
+    host.close().await?;
     result
 }

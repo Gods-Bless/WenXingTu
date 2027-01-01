@@ -22,6 +22,19 @@ M1 客户端将输入输出窗口限制在 32,768 Token，单次输出最多 4,0
 
 实际扣费受服务商调价、时段和优惠影响，以服务商账单为准。变更单价时同步更新实现和测试，并核对已有账本单位。
 
+## 多模型与多协议适配
+
+除 DeepSeek 外，适配器层支持以下协议（桌面端经系统 curl、移动端经 Dart `ProviderTransfer`，密钥均不进入日志、URL 或底层账本）：
+
+| 服务商 (`--provider`) | 协议与默认端点 | 鉴权方式 | 计费与预算模式 |
+| --- | --- | --- | --- |
+| `deepseek`（默认） | `https://api.deepseek.com/chat/completions` | `Authorization: Bearer <key>` | 内置人民币峰值参考价表（`Estimated`） |
+| `openai` | `https://api.openai.com/v1/chat/completions` | `Authorization: Bearer <key>` | 主流官方模型内置参考价表；未知模型退化为次数 + Token 上限（`ProviderBilled`） |
+| `anthropic` / `claude` | `https://api.anthropic.com/v1/messages`（原生 Messages API） | `x-api-key` + `anthropic-version: 2023-06-01` | 主流官方模型内置参考价表；未知模型退化为次数 + Token 上限（`ProviderBilled`） |
+| `gemini` / `google` | `https://generativelanguage.googleapis.com/v1beta/models/<model>:streamGenerateContent?alt=sse` | `x-goog-api-key` 请求头（禁止写入 URL） | 主流官方模型内置参考价表；未知模型退化为次数 + Token 上限（`ProviderBilled`） |
+| `openai-compat` | 自定义 HTTPS `--base-url`（通义千问、智谱 GLM、Kimi、SiliconFlow 等） | `Authorization: Bearer <key>` | 官方直连域名匹配内置参考价表，其余退化为次数 + Token 上限（`ProviderBilled`） |
+| `ollama` / `lmstudio` / `local` | 仅限本机回环地址（`127.0.0.1` / `localhost` / `[::1]`） | 无需密钥（可选令牌） | 0 API 费用（`LocalFree`），按次数 + Token 上限控制，禁止静默回退云端 |
+
 ## 离线测试
 
 运行 `cargo test --frozen -p wxt-model` 验证合成请求、SSE、整包、诊断、耗时记录、费用和错误分支，无需真实密钥。以下两种替身不会访问网络。

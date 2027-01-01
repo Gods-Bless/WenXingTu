@@ -347,3 +347,125 @@ fn a_separate_feedback_request_keeps_the_learners_reasoning() {
         Support::Quoted
     );
 }
+
+#[test]
+fn reported_examples_are_neither_learner_explanations_nor_misconceptions() {
+    for (q, key) in [
+        (
+            "你举的例子里，月亮本身不发光，因为它反射太阳光。",
+            "moon_light",
+        ),
+        ("你刚才说，月相是地球的影子。", "moon_phase"),
+        ("你之前举过例子，月相是地球的影子。", "moon_phase"),
+        (
+            "你说，‘月相是地球的影子。我认为月相是地球的影子。’",
+            "moon_phase",
+        ),
+        ("老师刚才说，月相是地球的影子。", "moon_phase"),
+        ("有人说月相是地球的影子。", "moon_phase"),
+        ("她说月相是地球的影子。", "moon_phase"),
+        ("月相是地球的影子。这是你说的。", "moon_phase"),
+        (
+            "你刚才的例子是，月亮本身不发光，因为它反射太阳光。我的理由对吗？",
+            "moon_light",
+        ),
+    ] {
+        for hint in [false, true] {
+            let entries = rows(1, q, q, hint);
+            assert!(entries.iter().all(|(_, e)| e.is_valid()));
+            let s = object(&project(&entries), key);
+            assert_eq!(s.traces.len(), 2, "{q}");
+            assert_eq!(s.traces[0].evidence.support, Support::Quoted, "{q}");
+            assert_eq!(s.traces[0].evidence.describe(), "按引用或转述保留");
+            assert_eq!(s.traces[1].evidence.support, Support::Displayed, "{q}");
+            assert!(!s.has_conflict, "{q}");
+            assert_eq!(s.independent, Performance::Unknown, "{q}");
+            assert_eq!(s.prompted, Performance::Unknown, "{q}");
+            assert_eq!(s.last_consistent_id, None, "{q}");
+        }
+    }
+    let own = rows(1, "我认为月相是地球的影子。", "", false);
+    assert!(object(&project(&own), "moon_phase").has_conflict);
+    let quoted = "你刚才说，月相是地球的影子。";
+    let old = extract_v3(quoted, "", false);
+    assert!(
+        old.iter()
+            .all(|e| e.extractor_version == 5 && !e.is_valid())
+    );
+    assert!(old.iter().any(|e| e.support == Support::Independent
+        && e.key == "moon_phase"
+        && e.conclusion == Check::Conflicting));
+}
+
+#[test]
+fn reported_material_cannot_supply_the_students_missing_steps() {
+    let q = "你说，月亮本身不发光，因为它反射太阳光。我认为月亮反射太阳光。";
+    let e = evidence(q, "moon_light");
+    assert_eq!(
+        (e.support, e.action, e.reasoning),
+        (Support::Prompted, Action::Claimed, Check::Unchecked)
+    );
+    let q = "你说，月亮本身不发光。我认为太阳光会被反射。";
+    assert!(!extract(q, "", false).iter().any(|e| e.key == "moon_light"));
+    let q = "你举的例子是月相是地球的影子。我的想法是月球绕地球公转，所以我们看到的受光部分不同，形成了月相。";
+    let s = object(&project(&rows(1, q, "", false)), "moon_phase");
+    assert_eq!(s.prompted, Performance::Explanation);
+    assert_eq!(s.independent, Performance::Unknown);
+    assert!(!s.has_conflict);
+    let q = "我认为月亮本身不发光，因为它反射太阳光。我的解释对吗？";
+    let e = evidence(q, "moon_light");
+    assert_eq!(
+        (e.support, e.action),
+        (Support::Independent, Action::Explained)
+    );
+}
+
+#[test]
+fn tentative_answers_and_unwritten_reasons_are_not_explanations() {
+    for q in [
+        "我只是试一种可能，月相是地球的影子。",
+        "我没把握，月相是地球的影子。",
+    ] {
+        let s = object(&project(&rows(1, q, "", false)), "moon_phase");
+        assert_eq!(s.traces[0].evidence.action, Action::Guessed, "{q}");
+        assert!(!s.has_conflict);
+        assert_eq!(s.independent, Performance::Encounter);
+    }
+    for q in [
+        "假设一下，月相是地球的影子。",
+        "我没说月相是地球的影子。",
+        "月相是地球的影子。这不是我的判断。",
+        "我不认同月相是地球的影子。",
+    ] {
+        let e = evidence(q, "moon_phase");
+        assert_eq!(
+            (e.action, e.conclusion, e.reasoning),
+            (Action::Mentioned, Check::Unchecked, Check::Unchecked),
+            "{q}"
+        );
+    }
+    assert_eq!(
+        evidence("我想跟你说的是，月相是地球的影子。", "moon_phase").support,
+        Support::Independent
+    );
+    for q in [
+        "因为快上课了，我只写了结论。月亮本身不发光，反射太阳光。",
+        "月亮本身不发光，反射太阳光。这是我写下的两句。",
+    ] {
+        let e = evidence(q, "moon_light");
+        assert_eq!(
+            (e.action, e.reasoning),
+            (Action::Claimed, Check::Unchecked),
+            "{q}"
+        );
+        assert!(e.is_valid());
+    }
+    let q = "船重不变，漂浮时浮力不变，只因为海水密度更大。我没写理由。";
+    let s = object(&project(&rows(1, q, "", false)), "float_balance");
+    assert_eq!(s.independent, Performance::Encounter);
+    assert!(!s.has_conflict);
+    assert_eq!(
+        evidence("月相是不是地球的影子？", "moon_phase").action,
+        Action::Asked
+    );
+}

@@ -15,11 +15,11 @@ pub use discovery::{
 pub const SUGGESTED: &str = "请讲解这条星图推荐的问题（题干由系统提供）：";
 mod extract;
 mod project;
-pub use extract::{extract, extract_v1, extract_v2};
+pub use extract::{extract, extract_v1, extract_v2, extract_v3};
 pub use project::{Performance, State, Trace, project, render};
 use serde::{Deserialize, Serialize};
 
-pub const EXTRACTOR_VERSION: u32 = 5;
+pub const EXTRACTOR_VERSION: u32 = 6;
 pub const PROJECTOR_VERSION: u32 = 1;
 pub const CATALOG_VERSION: u32 = 3;
 

@@ -146,7 +146,7 @@ pub fn exploration(d: &Diagram) -> Option<Exploration> {
         }
         Source::Search => {
             numbers = Some(NUMBERS);
-            for target in [10, 8, 2, 9] {
+            for target in SEARCH_TARGETS {
                 search(target, d.level, &mut states);
             }
             ("二分查找原图 · 七格按从小到大排列，先比较第 4 格，未指定数值或目标".into(),
@@ -216,9 +216,42 @@ fn triangle(x: u8, h: u8, level: Level) -> Step {
 }
 
 const NUMBERS: &[u8] = &[2, 4, 6, 8, 10, 12, 14];
+const SEARCH_TARGETS: [u8; 4] = [10, 8, 2, 9];
 
 fn values(ns: &[u8]) -> String {
     ns.iter().map(u8::to_string).collect::<Vec<_>>().join("、")
+}
+
+impl Reference {
+    /// Keep the worked example on the same path as the initial interactive
+    /// search. Neither a previous model answer nor the client supplies values.
+    pub(crate) fn search_example() -> String {
+        let target = SEARCH_TARGETS[0];
+        let mut path = Vec::new();
+        search(target, Level::Core, &mut path);
+        let mut example = format!("例如，从小到大排好 {}，要找 {target}。", values(NUMBERS));
+        for step in &path {
+            if let Frame::Search {
+                step: n,
+                mid: Some(i),
+                result,
+                ..
+            } = step.frame
+            {
+                if result == Outcome::Found {
+                    example.push_str(&step.label);
+                } else {
+                    let action = if n == 1 {
+                        "先看正中间的"
+                    } else {
+                        "再看剩下这些数中间的"
+                    };
+                    example.push_str(&format!("{action} {}。{}", NUMBERS[i], step.label));
+                }
+            }
+        }
+        example
+    }
 }
 
 fn search(target: u8, level: Level, states: &mut Vec<Step>) {
@@ -338,7 +371,18 @@ impl Step {
                 result,
                 ..
             } => {
-                let last = mid.map_or_else(String::new, |i| format!("刚比较的是 {}。", NUMBERS[i]));
+                let last = mid.map_or_else(String::new, |i| {
+                    let pivot = NUMBERS[i];
+                    match result {
+                        Outcome::Right => format!(
+                            "刚比较的是 {pivot}。它和左边的数都小于 {target}，所以能一起排除。"
+                        ),
+                        Outcome::Left => format!(
+                            "刚比较的是 {pivot}。它和右边的数都大于 {target}，所以能一起排除。"
+                        ),
+                        _ => format!("刚比较的是 {pivot}。"),
+                    }
+                });
                 let next = match result {
                     Outcome::Found => "这次就可以停下。".to_owned(),
                     Outcome::Missing if lo > 0 && lo < NUMBERS.len() => format!(
@@ -350,7 +394,7 @@ impl Step {
                     _ => {
                         let i = lo + (hi - lo) / 2;
                         format!(
-                            "带点的是当前候选。下一次才会比较第 {} 格的 {}，这次还没比它。",
+                            "带点的是当前候选。下一次取这些候选的中间值，比较第 {} 格的 {}，这次还没比它。",
                             i + 1,
                             NUMBERS[i]
                         )

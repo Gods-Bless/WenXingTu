@@ -1,0 +1,20 @@
+name: wenxingtu_mobile
+description: 问星图 · 把提问、探索和自己的星图带在身边
+publish_to: none
+version: 0.2.2+1
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.14.0
+  ffi: ^2.1.4
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
